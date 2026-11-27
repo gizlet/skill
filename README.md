@@ -1,14 +1,18 @@
 # Gizlet Developer Skill
 
+[简体中文](README.zh-CN.md)
+
 Build an original handheld game or app with a coding agent, then package it and publish it to the Gizlet Store. Start a fresh project or bring an existing repository up to date.
 
-Give your agent the repository link and a request:
+Send your agent a request like one of these.
 
-> 根据 https://github.com/gizlet/skill 创建一个游戏并发布到 Gizlet 商店。
+> Use https://github.com/gizlet/skill to create a game and publish it to the Gizlet Store.
 >
-> 根据 https://github.com/gizlet/skill 的最新版本，把当前仓库升级成标准 Gizlet 项目，让合并到 main 后自动构建并发布。
+> Use the latest version of https://github.com/gizlet/skill to update this repository to the current Gizlet conventions. Set up CI so merges into main build the project and publish new versions.
 
-An agent with GitHub or Git access can open [the skill instructions](skills/gizlet-dev/SKILL.md) and follow the linked guides directly. For recurring use, a recent GitHub CLI can install the skill for Codex:
+An agent with GitHub or Git access can open the skill and follow its guides directly. [Skill instructions](skills/gizlet-dev/SKILL.md)
+
+For recurring use, install the skill for Codex with a recent GitHub CLI.
 
 ```sh
 gh skill install gizlet/skill gizlet-dev --agent codex --scope user
@@ -22,4 +26,4 @@ gh skill install gizlet/skill gizlet-dev --agent codex --scope user
 | Build locally and test on handhelds | [Development](skills/gizlet-dev/references/development.md) |
 | Upgrade an existing repository and publish | [Migration](skills/gizlet-dev/references/migration.md) and [release guide](skills/gizlet-dev/references/release.md) |
 
-The release guide covers GitHub registration, GitHub CLI setup, repository access, and Store verification. GitHub Actions performs the Store publish using its own identity. A physical device is needed for handheld playtesting.
+When you request publication, the agent can use the existing GitHub repository or create one with GitHub CLI once the owner, name, and visibility are clear. If you need a GitHub account or need to sign in, the agent guides you through the browser. GitHub Actions publishes to the Store using its own identity. Handheld playtesting requires a physical device.
