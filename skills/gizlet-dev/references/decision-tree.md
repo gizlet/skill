@@ -18,7 +18,8 @@ flowchart TD
     Loop --> Scope["Agree on scope, target and acceptance checks"]
     Flow --> Scope
     Scope -->|Design only| Draft["Deliver the design or scene"]
-    Scope -->|Build| Build["Implement, run, test and package"]
+    Scope -->|Build| Project["Reuse the matching project repo or initialize a new one"]
+    Project --> Build["Implement, run, test and package"]
     Build -->|Publish requested| Publish
     Publish --> Verify["Verify the exact release and return the install link"]
 ```

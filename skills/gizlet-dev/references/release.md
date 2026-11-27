@@ -6,7 +6,11 @@ Run `bash scripts/github-ready.sh` from the skill directory, or call that same s
 
 If the user needs an account, open [GitHub sign-up](https://github.com/signup) in their browser and have them finish registration and verify their email. If they are signed out, have them run `bash scripts/github-ready.sh --login` in a visible terminal so they can see the device code and authorize in their browser. On Windows without Git Bash, use `winget install --id GitHub.cli --exact` and `gh auth login --hostname github.com --web` in PowerShell. Keep passwords, verification codes, and tokens in GitHub's browser flow or credential store. Run the readiness check again after the user completes the step. If Git still cannot push over HTTPS, check whether `gh auth setup-git --hostname github.com` is needed.
 
-Confirm the intended owner, repo, and visibility from the request or current repository. Ask if still ambiguous before creating a remote. For an explicitly private repo, the owner needs to grant the [gizlet-bot GitHub App](https://github.com/apps/gizlet-bot) access to that specific repository. The Store will serve its published package, including for private source repos.
+## GitHub repository setup
+
+Follow the skill entry point's project repository check first. Reuse the existing GitHub remote if it belongs to the selected project. If there is no matching remote, confirm the GitHub owner, repository name, and visibility from the user's request or ask for anything still missing. Use `gh repo create OWNER/REPO --public` or `gh repo create OWNER/REPO --private` according to that choice, then add its GitHub URL as the remote in the project repository. Check `git remote -v` before adding or pushing to a remote. If the GitHub repository already exists, verify that it is the intended destination before connecting it.
+
+For a private repo, the owner needs to grant the [gizlet-bot GitHub App](https://github.com/apps/gizlet-bot) access to that specific repository. The Store will serve its published package, including for private source repos.
 
 ## Build and release
 

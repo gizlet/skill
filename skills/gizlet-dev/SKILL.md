@@ -15,6 +15,14 @@ Match the user's language. Resolve linked files relative to this skill directory
 - **Upgrade an existing repo** → [migration](references/migration.md). Skip the creative interview unless the user also wants product changes.
 - **Publish** → [release](references/release.md). Check GitHub access early while continuing work that can run locally. Resume from the first unmet prerequisite once the user completes an interactive step.
 
-For a new build-and-publish request, use the decision tree, agree a small playable or usable scope, then build, run the tests, package, publish, and verify the exact release in the Store. Ask for a GitHub owner and repository visibility when the destination is ambiguous. Account registration and browser authorization are user actions. Use explicitly chosen defaults when the user delegates the design.
+## Choose the project repository
+
+For build, migration, and publication requests, resolve the repository for the game or app before writing files or pushing. Inspect the Git root with `git rev-parse --show-toplevel` and check for a root `gizlet.toml` that describes the requested project.
+
+- If the user is working on the Gizlet in that checkout, reuse its repository. If the user names a different target or explicitly asks to adopt an existing non-Gizlet project, use the named project.
+- For a new game or app without a matching repository, guide the user to create a dedicated project. Once the project name is clear, initialize a local Git repository on `main` in a separate directory, outside any unrelated checkout. For a requested publication, follow the [GitHub repository setup](references/release.md) to create the corresponding remote. Continue local work while the user finishes account registration or browser authorization.
+- For publication or migration of an existing project whose checkout cannot be identified, ask where its repository or source is. Use it as the source for the requested work.
+
+For a new build-and-publish request, use the decision tree, agree a small playable or usable scope, then build, test, package, publish, and verify the exact release in the Store. Use explicitly chosen defaults when the user delegates the design.
 
 Use the current Gizlet schema and runtime as the source of truth. Report local, CI, Store, and real-device verification based on the checks actually performed.
