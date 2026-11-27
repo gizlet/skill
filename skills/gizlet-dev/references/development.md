@@ -27,6 +27,8 @@ The R36S example declares `aarch64-unknown-linux-gnu` and `lite`. Build against 
 
 ## Playable or usable on device
 
+If the handheld needs a Gizlet OS system card, first use `$gizlet-flash` to prepare TF1. [Gizlet Flash instructions](https://github.com/gizlet/skill/tree/main/skills/gizlet-flash)
+
 Implement the brief's shortest complete flow first. For R36S, check a 640×480 view, visible controller focus, an appropriate back/pause path, and keyboard equivalents for desktop. Follow `GIZLET_SWAP_AB` for confirm and back, `GIZLET_LANG` where localized text is provided, and `GIZLET_SAVE_DIR` for saves or application state. Prefer local assets and test an offline launch if supported.
 
 Test game rules or core app behavior separately from rendering. For randomized games, test generation invariants across seeds and exercise one repeatable full run. Run the desktop app when possible. If the user has an available handheld, install the package with `gizlet install /path/to/game.gzl`, then check launch, physical controls, screen legibility, audio and resume/save where applicable, and return to Launcher. Record separately which checks completed on the desktop and the physical device.
