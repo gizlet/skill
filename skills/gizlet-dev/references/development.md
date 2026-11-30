@@ -5,8 +5,9 @@ Check the [OS runtime](https://github.com/gizlet/os/blob/main/runtime/README.md)
 | Project | Starting stack | Evidence to use |
 | --- | --- | --- |
 | 2D game, lightweight 3D game, or controller-first UI on R36S | Rust + raylib | [Overeaten](https://github.com/gizlet/overeaten) for 2D, evdev, build, and release. [The Little Prince](https://github.com/gizlet/little-prince) for 3D and quality settings. |
+| Controller-first app, media player, or an existing Flutter app on R36S | Flutter + [`flutter_gizlet`](https://github.com/gizlet/flutter_gizlet) | [Gizlet Live](https://github.com/gizlet/live/tree/b17a04a0603d65396b11e41dc33618f78fea982d) for focus navigation, bundled fonts, audio and video playback, CI, and release. |
 | Desktop UI with Go | [MyGo](https://github.com/egoist/mygo) if it fits the requirements | Its native desktop dependencies need validation on the chosen Linux target. Prove full-screen rendering, controller input, audio when relevant, and return to Launcher before using it for an R36S release. |
-| Music, Feishu, or another handheld companion | A controller-first frontend with a supported local or network data adapter | Use the validated Rust + raylib path for the R36S UI unless the project has a working alternative. Try a local playback or read-only API flow before promising an integration. |
+| Music, Feishu, or another handheld companion | A controller-first frontend with a supported local or network data adapter | Use a validated R36S path, Rust + raylib or Flutter, unless the project has a working alternative. Try a local playback or read-only API flow before promising an integration. |
 
 If the user names a library or variant you cannot identify, resolve the exact package or ask when it affects compatibility. The verified Rust path uses `raylib-sys` and Gizlet runtime 1, whose raylib build targets DRM.
 
@@ -24,6 +25,16 @@ Use `scripts/dev.sh` as the common entry point and keep native build details beh
 For a new Rust project, copy [the Rust command adapter](../assets/rust-dev.sh) to `scripts/dev.sh`, make it executable, and commit `Cargo.lock`. It calls the app's own `scripts/package.sh` for device builds. For that device path, inspect a single revision of [Overeaten's build and packaging integration](https://github.com/gizlet/overeaten/tree/603e0e8ce458f6ea0c94e88cf462a44e881e647b). Adapt its `Cargo.toml` feature, `build.rs`, `scripts/zig-cc`, `scripts/package.sh`, and `scripts/pack.py` to the new app. Copy only integration code covered by its license and retain any notices. Use the project's own binary, metadata, assets, and licenses. The example packer assumes some optional metadata and a particular icon path, so adapt those fields to the project.
 
 The R36S example declares `aarch64-unknown-linux-gnu` and `lite`. Build against the Gizlet OS raylib from `bazel build --config=r36s //runtime:raylib`, with `GIZLET_RAYLIB_LIB` pointing at the resulting library directory. Use the [Store CI template](../assets/store-ci.yml) for the same dev commands in CI. The raylib setup in the template is specific to the Rust + raylib profile.
+
+### Flutter
+
+Pin a `flutter_gizlet` release and use the exact Flutter version it requires, 3.47.0 for 0.1.0; its build refuses any other version. Commit `pubspec.lock`. Behind `scripts/dev.sh`, map `run` to `flutter run` on a desktop device, `build` to a desktop `flutter build`, and `test` to `flutter analyze` and `flutter test`. For `package`, activate the pinned release with `flutter pub global activate flutter_gizlet 0.1.0`, then run `flutter pub global run flutter_gizlet build --arch=arm64 --cpu=generic --release --output dist` from the app directory. Declare one `aarch64-unknown-linux-gnu` `lite` package with `entry = "flutter-pi"`, the runner the package includes.
+
+The runner draws through DRM/KMS. It sends the D-pad as arrow keys, A as Enter, and B as Escape, with the Launcher's A/B swap already applied, so do not swap them again from `GIZLET_SWAP_AB`. Bind those keys with `Shortcuts` and focus traversal so a desktop keyboard behaves the same. Lay out a 640×480 canvas and scale it to the desktop window. Gizlet runtime 1 has no system fonts, so bundle every font the UI uses with its license, including a CJK fallback for Chinese text.
+
+The published runtime builds flutter-pi without its GStreamer audio and video players, and other native plugins need support in that runner, so check each plugin on the device before relying on it. For playback, Live patches `flutter_gizlet`'s `tool/build-runtime.sh` to enable both GStreamer players, plays through `video_player`, and passes its runtime to `--runtime`. That build needs ARM64 Ubuntu 24.04 or Debian 13 with `sudo`, and playback needs Gizlet OS 0.4.12 or newer. Live is MIT-licensed: copy integration code such as `tool/ci.sh` and its runtime patches with the license notice. Its bundled fonts keep their own licenses, and the app's own UI, channels, and art stay in Live.
+
+For CI, keep the Store CI template's artifact and release job and replace its Rust and raylib steps with the pinned Flutter SDK, `./scripts/dev.sh test`, and `./scripts/dev.sh package`. Live's `tool/ci.sh` and `store-release.yml` build on an ARM64 Linux runner.
 
 ## Playable or usable on device
 
