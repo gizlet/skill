@@ -9,8 +9,10 @@ the gizlet-dev skill directory, then a summary. Exits 1 when it finds an error.
 
 import os
 import re
+import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 if sys.version_info < (3, 11):
@@ -35,6 +37,8 @@ LICENSES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")
 LOCKFILES = {"Cargo.toml": "Cargo.lock", "pubspec.yaml": "pubspec.lock"}
 COMMANDS = ("run", "build", "test", "package")
 STORE_RELEASE = "gizlet/.github/.github/workflows/store-release.yml@"
+PULL_REQUESTS = re.compile(r"\b(pull_request|issue_comment)\b")
+JPEG_FRAMES = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 
 findings = []
 
@@ -53,6 +57,150 @@ def ignored(root, path):
 
 def canonical(path):
     return isinstance(path, str) and not path.startswith("/") and all(part not in ("", ".", "..") for part in path.split("/"))
+
+
+def png_rows(compressed, width, height, channels, wanted):
+    raw = zlib.decompress(compressed)
+    stride = width * channels
+    previous = bytearray(stride)
+    rows = {}
+    for y in range(max(wanted) + 1):
+        start = y * (stride + 1)
+        kind = raw[start]
+        line = bytearray(raw[start + 1:start + 1 + stride])
+        if kind:
+            for i in range(stride):
+                left = line[i - channels] if i >= channels else 0
+                up = previous[i]
+                if kind == 1:
+                    line[i] = (line[i] + left) & 255
+                elif kind == 2:
+                    line[i] = (line[i] + up) & 255
+                elif kind == 3:
+                    line[i] = (line[i] + ((left + up) >> 1)) & 255
+                else:
+                    diagonal = previous[i - channels] if i >= channels else 0
+                    estimate = left + up - diagonal
+                    near_left, near_up, near_diagonal = abs(estimate - left), abs(estimate - up), abs(estimate - diagonal)
+                    if near_left <= near_up and near_left <= near_diagonal:
+                        line[i] = (line[i] + left) & 255
+                    elif near_up <= near_diagonal:
+                        line[i] = (line[i] + up) & 255
+                    else:
+                        line[i] = (line[i] + diagonal) & 255
+        if y in wanted:
+            rows[y] = line
+        previous = line
+    return rows
+
+
+def png_info(data):
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    position, compressed, transparency, header = 8, [], b"", None
+    while position + 8 <= len(data):
+        length, kind = struct.unpack(">I4s", data[position:position + 8])
+        body = data[position + 8:position + 8 + length]
+        position += 12 + length
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"tRNS":
+            transparency = body
+        elif kind == b"IDAT":
+            compressed.append(body)
+        elif kind == b"IEND":
+            break
+    if header is None:
+        return None
+    width, height, depth, color, _, _, interlace = header
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color)
+    if color not in (3, 4, 6) or (color == 3 and not transparency) or depth != 8 or interlace or not channels:
+        return width, height, None
+    rows = png_rows(b"".join(compressed), width, height, channels, {0, height // 2, height - 1})
+
+    def alpha(x, y):
+        if color == 3:
+            index = rows[y][x]
+            return transparency[index] if index < len(transparency) else 255
+        return rows[y][x * channels + channels - 1]
+
+    return width, height, alpha
+
+
+def jpeg_size(data):
+    if data[:2] != b"\xff\xd8":
+        return None
+    position = 2
+    while position + 9 < len(data):
+        if data[position] != 0xFF or data[position + 1] == 0xFF:
+            position += 1
+            continue
+        marker = data[position + 1]
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:
+            position += 2
+            continue
+        if marker in JPEG_FRAMES:
+            height, width = struct.unpack(">HH", data[position + 5:position + 9])
+            return width, height
+        position += 2 + struct.unpack(">H", data[position + 2:position + 4])[0]
+    return None
+
+
+def webp_size(data):
+    if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return None
+    kind = data[12:16]
+    if kind == b"VP8 ":
+        width, height = struct.unpack("<HH", data[26:30])
+        return width & 0x3FFF, height & 0x3FFF
+    if kind == b"VP8L":
+        bits = int.from_bytes(data[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    if kind == b"VP8X":
+        return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+    return None
+
+
+def image_info(path):
+    data = path.read_bytes()
+    try:
+        info = png_info(data)
+        if info:
+            return info
+        size = jpeg_size(data) or webp_size(data)
+    except (IndexError, struct.error, zlib.error):
+        return None
+    return (*size, None) if size else None
+
+
+def check_icon(icon, info):
+    width, height, alpha = info
+    if width != height or width < 256:
+        report("error", "icon", f"{icon} is {width}x{height}; the icon must be a square of at least 256x256.", RELEASE)
+    if alpha is None:
+        return
+    corners = [alpha(x, y) for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1))]
+    edges = [alpha(x, y) for x, y in ((width // 2, 0), (0, height // 2), (width // 2, height - 1), (width - 1, height // 2))]
+    if min(edges) == 255 and min(corners) < 255:
+        report("error", "icon", f"{icon} has its own rounded corners; Gizlet rounds icons itself, so draw it to the edges of the square.", RELEASE)
+    elif min(edges) < 255:
+        report("warn", "icon", f"{icon} is transparent at its edges, so it looks padded or cut out; draw it to the edges of the square unless that is intended.", RELEASE)
+
+
+def check_art(root, spec, screenshots):
+    art = [(spec.get(key), key) for key in ("icon", "cover")] + [(shot, "screenshot") for shot in screenshots]
+    for file, role in art:
+        if not (canonical(file) and (root / file).is_file()):
+            continue
+        info = image_info(root / file)
+        if info is None:
+            report("error", "art", f"{file} cannot be read as a PNG, JPEG or WebP image.", SPEC)
+        elif role == "icon":
+            check_icon(file, info)
+        elif role == "cover" and (info[0] * 9 != info[1] * 16 or info[0] < 1280):
+            report("warn", "art", f"{file} is {info[0]}x{info[1]}; the cover should be 16:9 and at least 1280x720.", SPEC)
+        elif role == "screenshot" and info[:2] not in ((640, 480), (1280, 960)):
+            report("warn", "art", f"{file} is {info[0]}x{info[1]}; screenshots should be 640x480 or 1280x960 captures.", SPEC)
 
 
 def check_files(root):
@@ -145,6 +293,7 @@ def check_manifest(root):
     for file in files:
         if not (canonical(file) and (root / file).is_file()):
             report("error", "files", f"gizlet.toml names {file}, which is not a file in the repository.", SPEC)
+    check_art(root, spec, screenshots)
     check_controls(spec.get("controls"))
 
 
@@ -167,7 +316,10 @@ def check_commands(root):
 
 def check_ci(top):
     workflows = sorted((top / ".github" / "workflows").glob("*.y*ml"))
-    publishing = [workflow for workflow in workflows if STORE_RELEASE in workflow.read_text(encoding="utf-8")]
+    texts = {workflow: workflow.read_text(encoding="utf-8") for workflow in workflows}
+    if not any(PULL_REQUESTS.search(text) and "dev.sh package" in text for text in texts.values()):
+        report("warn", "ci", "No workflow packages pull requests with ./scripts/dev.sh package.", MIGRATION)
+    publishing = [workflow for workflow, text in texts.items() if STORE_RELEASE in text]
     if not publishing:
         report("error", "ci", "No workflow publishes through gizlet/.github's store-release.yml.", RELEASE)
         return
@@ -175,14 +327,12 @@ def check_ci(top):
         names = ", ".join(workflow.name for workflow in publishing)
         report("error", "ci", f"More than one workflow publishes to the Store: {names}.", MIGRATION)
     for workflow in publishing:
-        text = workflow.read_text(encoding="utf-8")
+        text = texts[workflow]
         name = workflow.relative_to(top).as_posix()
         if "id-token: write" not in text:
             report("error", "ci", f"{name} does not grant id-token: write for the Store release.", RELEASE)
         if STORE_RELEASE + "latest" not in text:
             report("warn", "ci", f"{name} pins store-release.yml instead of using @latest.", RELEASE)
-        if not re.search(r"\b(pull_request|issue_comment)\b", text):
-            report("warn", "ci", f"{name} does not build pull requests.", MIGRATION)
         if "dev.sh" not in text:
             report("warn", "ci", f"{name} does not build through scripts/dev.sh.", MIGRATION)
 
