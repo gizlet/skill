@@ -15,7 +15,7 @@ Leave out a desktop platform only when the app cannot work there, for example wh
 
 ## Commands
 
-`./scripts/dev.sh package` with no target builds the Gizlet OS package as before. `./scripts/dev.sh package TARGET...` builds the named desktop targets on a host that can build them and writes their `.gzl` files to `dist/`. Fail with a clear message for a target the host cannot build. Let the packaging script take a `PYTHON` override, since Windows runners provide `python` rather than `python3`.
+`./scripts/dev.sh package` with no target builds the Gizlet OS package as before. `./scripts/dev.sh package TARGET...` builds the named desktop targets on a host that can build them and writes their `.gzl` files to `dist/`. Fail with a clear message for a target the host cannot build. Let the packaging script take a `PYTHON` override, since Windows runners provide `python` rather than `python3`. Write `manifest.json` and `CHECKSUMS` with LF line endings, for example `write_text(..., newline="\n")` in Python, because Python on Windows otherwise writes CRLF and `CHECKSUMS` paths then end in a carriage return.
 
 ## Rust + raylib
 
