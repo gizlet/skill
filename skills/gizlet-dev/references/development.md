@@ -44,4 +44,18 @@ If the handheld needs a Gizlet OS system card, first use `$gizlet-flash` to prep
 
 Implement the brief's shortest complete flow first. For R36S, check a 640×480 view, visible controller focus, an appropriate back/pause path, and keyboard equivalents for desktop. Follow `GIZLET_SWAP_AB` for confirm and back, `GIZLET_LANG` where localized text is provided, and `GIZLET_SAVE_DIR` for saves or application state. Prefer local assets and test an offline launch if supported.
 
+### Long playback and screen off
+
+Gizlet OS dims and then suspends the handheld after its idle time without input, five minutes on battery by default, which stops a video or audio. An app that plays without input holds the device through gizlet-power's socket, `/run/gizlet/power.sock`, which Gizlet OS gains with [gizlet/os#91](https://github.com/gizlet/os/pull/91). Connect once and send one request per line; each holds until the next request or until the connection closes, so a crash gives the device back to its timer. Keep the connection open for as long as the request should hold.
+
+| Send | When |
+| --- | --- |
+| `awake` | Video or audio plays with the screen on. The power key still sleeps the device. |
+| `screen off` | Audio plays with the screen locked. The backlight turns off without sleeping, buttons still reach the app, and the power key sends the line `power` to the app instead of sleeping. |
+| `screen on` | The locked screen lights up, for example to show how to unlock. The power key still comes to the app. |
+| `release` | Playback stops or pauses. The idle timer runs again. |
+| `sleep` | A bedtime timer ends. The device sleeps now. |
+
+Read the connection for `power` and `battery-low` lines. On `battery-low` every request has ended, so stop holding the device. When the socket is missing, keep working with the screen on and expect the idle sleep. Release whatever the app no longer needs, so the handheld can sleep. The full rules are in [Gizlet OS's launcher README](https://github.com/gizlet/os/blob/main/launcher/README.md#apps).
+
 Test game rules or core app behavior separately from rendering. For randomized games, test generation invariants across seeds and exercise one repeatable full run. Run the desktop app when possible. If the user has an available handheld, install the package with `gizlet install /path/to/game.gzl`, then check launch, physical controls, screen legibility, audio and resume/save where applicable, and return to Launcher. Record separately which checks completed on the desktop and the physical device.
