@@ -17,7 +17,7 @@ The listing is the first thing players see, on screens from the handheld's 640×
 
 ## Classification
 
-When creating or updating Store metadata, classify the project from its README and its actual gameplay or features. Honor the owner's explicit choices when they are valid for the project. Set `kind = "app"` for a foreground program and use `category = "game"` for games or `category = "app"` for apps and tools. For a background program, set `kind = "service"` and omit `category`.
+When creating or updating Store metadata, classify the project from its README and its actual gameplay or features. Honor the owner's explicit choices when they are valid for the project. Set `kind = "app"` for a foreground program and use `category = "game"` for games or `category = "app"` for apps and tools. For a background program, set `kind = "service"`, omit `category`, and give each package a `settings` program, as [Services](development.md#services) describes.
 
 Set `subcategories` to the distinct, relevant IDs from the matching `game`, `app`, or `service` group. Use the exact lowercase IDs and write `subcategories = []` if the main group is the only accurate classification. The [complete subcategory catalog](subcategories.toml) pairs each ID with its Explore label.
 
