@@ -10,6 +10,8 @@
 >
 > 根据 https://github.com/gizlet/skill 的最新版本，把当前仓库升级到最新的 Gizlet 项目规范，并配置 CI，让合并到 main 后自动构建，有新版本时自动发布。
 >
+> 根据 https://github.com/gizlet/skill 检查当前仓库，并修复所有不符合 Gizlet 规范的地方。
+>
 > 我插了一张 TF 卡。请根据 https://github.com/gizlet/skill 帮我识别这张卡并安装 Gizlet OS。
 >
 > 请根据 https://github.com/gizlet/skill 在这台电脑上安装 Gizlet 桌面版。
@@ -29,7 +31,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | 创建项目仓库并完成首次提交 | [项目初始化指南](skills/gizlet-dev/references/project-setup.md) |
 | 寻找游戏美术、界面图标和音效 | [CC0 素材目录](skills/gizlet-dev/references/cc0-assets.md) |
 | 在本地构建并在掌机上测试 | [开发指南](skills/gizlet-dev/references/development.md) |
-| 升级现有仓库并发布 | [迁移指南](skills/gizlet-dev/references/migration.md)、[发布指南](skills/gizlet-dev/references/release.md) |
+| 检查现有仓库、修复不符合规范的部分、升级并发布 | [检查与修复指南](skills/gizlet-dev/references/migration.md)、[发布指南](skills/gizlet-dev/references/release.md) |
 | 识别 TF 卡、通过命令行安装或更新 Gizlet OS，并验证能否开机 | [刷机 Skill](skills/gizlet-flash/SKILL.md) |
 | 安装 macOS 或 Windows 版 Gizlet Launcher | [桌面版安装 Skill](skills/gizlet-desktop/SKILL.md) |
 

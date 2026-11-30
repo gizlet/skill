@@ -1,14 +1,35 @@
-# Migrate an existing Gizlet repository
+# Check, fix, or upgrade an existing repository
 
-Invocation example
+Use this guide to check a Gizlet repository against the current conventions, fix what does not follow them, or upgrade it to a newer revision of this skill.
 
+Invocation examples
+
+> Use https://github.com/gizlet/skill to check this repository and fix everything that does not follow the Gizlet conventions.
+>
 > Update this repository to the latest Gizlet skill conventions and make merges to main run CI and publish to the Gizlet Store.
 
-1. Resolve the current default-branch commit of `https://github.com/gizlet/skill`. Read the skill and use its templates from that same commit. Inspect the current checkout, metadata, tagged releases, target binaries, build commands, branch protections, and CI before deciding what to change.
-2. Reconcile the root `gizlet.toml` and generated `manifest.json` with the [current Store specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md). Preserve the app ID, existing target/tier pairs, and the save location. Keep version and tag history intact. Document any change required by target compatibility.
-3. Add a missing `README.md`, `AGENTS.md`, or `LICENSE` as the [project setup guide](project-setup.md) describes. Ask the owner before choosing a license, and update existing files rather than replacing them.
-4. Standardize the local `run`, `build`, `test`, and `package` commands using the [development guide](development.md). Reuse the repository's build logic and pin the toolchain inputs the project needs.
-5. Update the existing release workflow or adapt the [template](../assets/store-ci.yml) into `.github/workflows/store-ci.yml`. Use one publishing path. PRs run tests and package checks. Pushes to `main` after a merge run CI and publish a new `gizlet.toml` version. The same workflow supports a push or manual retry on a matching `v<version>` tag. Reuse a suitable ARM64 runner or adapt the build for a cross-compiler. Preserve existing required checks or coordinate any check-name change with a repository administrator.
-6. Run the local commands and compare CI's build inputs with the tested versions. Treat a workflow change that publishes automatically as part of the release plan. If an initial publish is requested and the version is already released, prepare the next agreed version in the same change. When publication is in scope, follow the [release guide](release.md) through the Store check.
+## Check
 
-Report the skill revision, key changes, local commands and outcomes, GitHub Actions status, and the exact release and visibility if already published.
+1. Resolve the skill revision as the entry point describes and use its guides, templates, and scripts from that revision. Inspect the checkout, `gizlet.toml`, tagged releases, the Store listing and its latest release, build commands, branch protection, and CI before changing anything.
+2. Run the [project check](../scripts/check-project.py) on the project directory with Python 3.11 or newer, for example `python3 scripts/check-project.py PROJECT_DIR` from the skill directory. If `python3` is older, use another 3.11 or newer interpreter, such as `uv run --python 3.12 scripts/check-project.py PROJECT_DIR`. Each finding names its rule and the guide that defines it. Errors break a convention or the Store format. Warnings need a fix or a stated reason.
+3. Review what the script cannot judge:
+   - `README.md` and `AGENTS.md` describe the actual purpose, commands, controls, structure, and stack rules, as the [project setup guide](project-setup.md) lists.
+   - `[[controls]]` in `gizlet.toml` match the app's real bindings. The description, icon, cover, and screenshots are current, and screenshots are real captures as the [format specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md) requires.
+   - The app meets the [device rules](development.md#playable-or-usable-on-device): the 640×480 screen, controller and keyboard paths, `GIZLET_SWAP_AB`, `GIZLET_LANG`, and state under `GIZLET_SAVE_DIR`.
+   - Copied code keeps its license notices, and redistributed assets and runtime components are recorded with their licenses.
+   - Pull requests build and test the package. A changed version on `main` publishes once through the shared Store release workflow, and a matching `v<version>` tag can retry. The Store's latest release is `ready`, and any warnings are explained.
+4. Report the findings grouped into fixes you will make, decisions for the owner such as the license, and checks that need CI, a release, or a handheld.
+
+## Fix
+
+Work within the repository's own structure and build logic.
+
+- Add or complete `README.md`, `AGENTS.md`, and `LICENSE` as the [project setup guide](project-setup.md) describes. Ask the owner before choosing a license unless they have already chosen one. Update existing files rather than replacing them.
+- Add `scripts/dev.sh` as a thin adapter over the existing build, following the [development guide](development.md), and pin the toolchain inputs the project needs.
+- Reconcile `gizlet.toml` and the generated `manifest.json` with the format specification. Keep the app ID, existing target and tier pairs, the save location, and version and tag history. Document any change that target compatibility requires.
+- Keep an existing release workflow that meets the CI rules, including its pull-request check commands and required check names. Otherwise update it or adapt the [Store CI template](../assets/store-ci.yml) into `.github/workflows/store-ci.yml`, keeping one publishing path. Coordinate a check-name change with a repository administrator. Have CI run the `scripts/dev.sh` commands so CI and local runs share them.
+- Report gaps that need real evidence, such as screenshots or device checks, instead of filling them with placeholders.
+
+Run the project check again until it reports no errors. Then run the `scripts/dev.sh` commands the host supports and compare CI's build inputs with the tested versions. Deliver the change through the repository's normal process, such as a pull request with its required checks. The Store reads `gizlet.toml` at the release tag, so metadata fixes reach the Store with the next release. Change the version only for an agreed release. When publication is in scope, follow the [release guide](release.md) through the Store check.
+
+Report the skill revision, the findings fixed, remaining warnings with their reasons, local commands and outcomes, GitHub Actions status, and the exact release and visibility if published.

@@ -13,7 +13,7 @@ If the user names a library or variant you cannot identify, resolve the exact pa
 
 ## Project entry points
 
-Use `scripts/dev.sh` as the common entry point and keep native build details behind it. An existing project with equivalent scripts can add a thin adapter. Document toolchain installation and how to run these commands on each supported development host.
+Use `scripts/dev.sh` as the common entry point and keep native build details behind it. An existing project with equivalent scripts can add a thin adapter. Document toolchain installation and how to run these commands on each supported development host. When the stack cannot support a command, such as a desktop run for an app that only runs on Gizlet OS, make that command exit with an error that names the alternative, and document it.
 
 | Command | Behavior |
 | --- | --- |

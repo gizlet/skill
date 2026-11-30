@@ -1,6 +1,6 @@
 ---
 name: gizlet-dev
-description: Create, design, build, package, or publish an original Gizlet game or app, or upgrade an existing Gizlet project to the current repository and CI conventions.
+description: Create, design, build, package, or publish an original Gizlet game or app, or check an existing Gizlet project and fix or upgrade it to the current repository and CI conventions.
 ---
 
 # Gizlet Developer
@@ -12,7 +12,7 @@ Match the user's language. Resolve linked files relative to this skill directory
 - **New or undecided** → [decision tree](references/decision-tree.md). Start from what the user already said. Ask only questions whose answers change the project.
 - **Design a game, write a scene, or design an app** → [design](references/design.md). Deliver only the stage requested when the user asks to discuss.
 - **Build or extend** → [development](references/development.md). When sourcing art or audio, use the [CC0 catalog](references/cc0-assets.md).
-- **Upgrade an existing repo** → [migration](references/migration.md). Skip the creative interview unless the user also wants product changes.
+- **Check, fix, or upgrade an existing repo** → [check and fix guide](references/migration.md), starting with its project check script. Skip the creative interview unless the user also wants product changes.
 - **Publish** → [release](references/release.md). Check GitHub access early while continuing work that can run locally. Resume from the first unmet prerequisite once the user completes an interactive step.
 
 ## Choose the project repository

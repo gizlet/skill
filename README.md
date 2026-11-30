@@ -10,6 +10,8 @@ Send your agent a request like one of these.
 >
 > Use the latest version of https://github.com/gizlet/skill to update this repository to the current Gizlet conventions. Set up CI so merges into main build the project and publish new versions.
 >
+> Use https://github.com/gizlet/skill to check this repository and fix everything that does not follow the Gizlet conventions.
+>
 > I inserted a TF card. Use https://github.com/gizlet/skill to identify it and help me install Gizlet OS.
 >
 > Use https://github.com/gizlet/skill to install the Gizlet desktop app on this computer.
@@ -29,7 +31,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | Create the project repository and its first commit | [Project setup](skills/gizlet-dev/references/project-setup.md) |
 | Find game art, interface icons, and sounds | [CC0 asset catalog](skills/gizlet-dev/references/cc0-assets.md) |
 | Build locally and test on handhelds | [Development](skills/gizlet-dev/references/development.md) |
-| Upgrade an existing repository and publish | [Migration](skills/gizlet-dev/references/migration.md) and [release guide](skills/gizlet-dev/references/release.md) |
+| Check an existing repository, fix what breaks the conventions, upgrade it, and publish | [Check and fix guide](skills/gizlet-dev/references/migration.md) and [release guide](skills/gizlet-dev/references/release.md) |
 | Identify a TF card, install or update Gizlet OS from the command line, and check first boot | [Flashing skill](skills/gizlet-flash/SKILL.md) |
 | Install the Gizlet Launcher for macOS or Windows | [Desktop skill](skills/gizlet-desktop/SKILL.md) |
 
