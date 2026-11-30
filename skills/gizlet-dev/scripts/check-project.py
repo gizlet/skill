@@ -315,7 +315,7 @@ def check_packages(packages, service):
         if not canonical(entry):
             report("error", "packages", f"{where} needs an entry path relative to the package root.", SPEC)
         if service and not canonical(settings):
-            report("error", "settings", f"{where} needs a settings path: Gizlet OS v0.4.28 and newer refuse a service without its settings program.", SERVICES)
+            report("error", "settings", f"{where} needs a settings path: Gizlet OS v0.4.30 and newer refuse a service without its settings program.", SERVICES)
         if not service and settings is not None:
             report("error", "settings", f"{where} names a settings program, which only a service has.", SPEC)
         pair = (str(target), str(tier))
