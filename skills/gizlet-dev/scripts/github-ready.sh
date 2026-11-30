@@ -55,7 +55,7 @@ fi
 if ! gh auth status --hostname github.com --active >/dev/null 2>&1 &&
     ! gh api --hostname github.com user --jq .login >/dev/null 2>&1; then
     if [[ $mode == --login ]]; then
-        gh auth login --hostname github.com --git-protocol https --web
+        gh auth login --hostname github.com --git-protocol https --web --scopes workflow
     else
         printf '%s\n' 'Sign up at https://github.com/signup if needed. Run this script with --login in an interactive terminal.' >&2
         exit 11
@@ -63,4 +63,14 @@ if ! gh auth status --hostname github.com --active >/dev/null 2>&1 &&
 fi
 
 account=$(gh api --hostname github.com user --jq .login)
+scopes=$(gh api --hostname github.com --include user 2>/dev/null |
+    tr -d '\r' | awk '/^$/ { exit } tolower($0) ~ /^x-oauth-scopes:/ { sub(/^[^:]*: */, ""); print; exit }')
+if [[ -n $scopes && ",${scopes// /}," != *,workflow,* ]]; then
+    if [[ $mode == --login ]]; then
+        gh auth refresh --hostname github.com --scopes workflow
+    else
+        printf 'GitHub CLI is signed in as %s, but its token lacks the workflow scope that pushing .github/workflows/ needs. Run this script with --login in an interactive terminal to add it.\n' "$account" >&2
+        exit 12
+    fi
+fi
 printf 'GitHub CLI is ready for %s.\n' "$account"
