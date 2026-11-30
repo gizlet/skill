@@ -24,8 +24,8 @@ For a private repo, the owner needs to grant the [gizlet-bot GitHub App](https:/
 Watch the matching GitHub Actions run through its Store verification job. Confirm it refers to the intended commit and tag. Check the exact release and the selected install target, substituting the actual values and using URLs the workflow reports when available.
 
 ```sh
-curl -fsS 'https://api.gizlet.io/v1/gizlets/github.com/OWNER/REPO/releases/v0.1.0'
-curl -fsS 'https://api.gizlet.io/v1/gizlets/github.com/OWNER/REPO/install?target=aarch64-unknown-linux-gnu&tier=lite'
+curl -fsS 'https://gizlet.io/api/v1/gizlets/github.com/OWNER/REPO/releases/v0.1.0'
+curl -fsS 'https://gizlet.io/api/v1/gizlets/github.com/OWNER/REPO/install?target=aarch64-unknown-linux-gnu&tier=lite'
 ```
 
 Require `ready` for the requested tag and check that the install response points to that tag. Open the share page at `https://gizlet.io/github.com/OWNER/REPO` and report `listed` or `unlisted` separately from installability. If CI or the Store fails, inspect the failing job or release error. Rerun a transient failure, or fix the source and issue a new version when a published tag contains incorrect files. Report the stage and exact error if blocked.
