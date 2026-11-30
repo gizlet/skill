@@ -10,9 +10,24 @@ The listing is the first thing players see, on screens from the handheld's 640×
 | `icon` | Small cards, lists, the Library, the cartridge's label window, and the handheld Launcher at 128×128, cropped to rounded corners. |
 | `screenshots` | The gizlet page and the handheld Store's detail view at 640×480. |
 | `name`, `description` | Every card and the gizlet page. Cards cut descriptions to one or two lines. |
+| `kind`, `category`, `subcategories` | The main group and matching subgroups in Explore. |
 | `color`, `pattern` | The cartridge shell, the gizlet page's header, and the background behind missing art. See [Store card art](design.md#store-card-art). |
 | `about` | The long description on the gizlet page. |
 | `controls` | The gizlet page and the handheld Store's detail view. |
+
+## Classification
+
+When creating or updating Store metadata, classify the project from its README and its actual gameplay or features. Honor the owner's explicit choices when they are valid for the project. Set `kind = "app"` for a foreground program and use `category = "game"` for games or `category = "app"` for apps and tools. For a background program, set `kind = "service"` and omit `category`.
+
+Set `subcategories` to the distinct, relevant IDs from the matching `game`, `app`, or `service` group. Use the exact lowercase IDs and write `subcategories = []` if the main group is the only accurate classification. The [complete subcategory catalog](subcategories.toml) pairs each ID with its Explore label.
+
+Use `subcategories` for newly authored metadata. When updating a project that uses legacy `tags`, review the old tags alongside the app's current features, select the matching canonical IDs, then remove the deprecated field. For example, use `puzzle` for a puzzle game previously tagged `logic`.
+
+```toml
+kind = "app"
+category = "app"
+subcategories = ["emulator", "utility"]
+```
 
 ## Required for every app
 
@@ -28,7 +43,6 @@ The [project check](../scripts/check-project.py) reports a missing item as an er
 | `color` | The dominant colour of the cover or icon, as `#RRGGBB`, so the cartridge and page match the art. |
 | `controls` | Every button the app uses, matching its actual bindings and the README, with `zh-CN` actions. |
 | `about` | Markdown pages in English and `zh-CN` covering what to do, the main features, tips, and credits. Leave build instructions to the README. |
-| `tags` | A few lowercase words players would search for. |
 
 ## Make the art
 

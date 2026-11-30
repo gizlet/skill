@@ -1,0 +1,27 @@
+[game]
+action = "Action"
+adventure = "Adventure"
+arcade = "Arcade & retro"
+puzzle = "Puzzle"
+platformer = "Platformer"
+rpg = "RPG & roguelike"
+racing = "Racing"
+shooter = "Shooter"
+strategy = "Strategy & cards"
+sports = "Sports"
+simulation = "Simulation"
+casual = "Casual & family"
+
+[app]
+emulator = "Emulators"
+media = "Music & media"
+reading = "Reading"
+productivity = "Productivity"
+education = "Education"
+utility = "Utilities"
+developer = "Developer tools"
+
+[service]
+network = "Network & remote"
+sync = "Sync & backup"
+server = "Servers"

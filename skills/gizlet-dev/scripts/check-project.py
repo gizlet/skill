@@ -23,6 +23,7 @@ import tomllib
 SETUP = "references/project-setup.md"
 DEVELOPMENT = "references/development.md"
 LISTING = "references/store-listing.md"
+CLASSIFICATION = f"{LISTING}#classification"
 DESKTOP = "references/desktop-packages.md"
 MIGRATION = "references/migration.md"
 RELEASE = "references/release.md"
@@ -218,6 +219,34 @@ def untranslated(spec, field):
     return [language for language in LANGUAGES if not (isinstance(values, dict) and values.get(language))]
 
 
+def check_classification(spec):
+    kind = spec.get("kind", "app")
+    category = spec.get("category", "app")
+    if kind not in ("app", "service"):
+        report("error", "category", "kind must be app or service.", CLASSIFICATION)
+        return
+    if kind == "service" and "category" in spec:
+        report("error", "category", "Omit category for a service.", CLASSIFICATION)
+        return
+    if category not in ("app", "game"):
+        report("error", "category", "category must be app or game.", CLASSIFICATION)
+        return
+    if "subcategories" not in spec:
+        report("warn", "category", "Fill in subcategories from the Store catalog.", CLASSIFICATION)
+        return
+    group = kind if kind == "service" else category
+    catalog = Path(__file__).resolve().parent.parent / "references" / "subcategories.toml"
+    with catalog.open("rb") as source:
+        allowed = tomllib.load(source)[group]
+    selected = spec["subcategories"]
+    if not isinstance(selected, list) or len(selected) > len(allowed):
+        report("error", "category", f"subcategories must be a list of at most {len(allowed)} IDs for {group}.", CLASSIFICATION)
+        return
+    for index, value in enumerate(selected):
+        if not isinstance(value, str) or value not in allowed:
+            report("error", "category", f"subcategories[{index}] must be one of {', '.join(allowed)} for {group}.", CLASSIFICATION)
+
+
 def check_listing(spec, screenshots):
     app = spec.get("kind", "app") == "app"
     description = spec.get("description")
@@ -234,8 +263,6 @@ def check_listing(spec, screenshots):
         report("error", "listing", "gizlet.toml names no icon, so the Store keeps the gizlet unlisted.", LISTING)
     if not spec.get("color"):
         report("error", "listing", "gizlet.toml has no color to match the cartridge and page to the art.", LISTING)
-    if not spec.get("tags"):
-        report("warn", "listing", "gizlet.toml has no tags for search.", LISTING)
     if len(screenshots) > 8:
         report("error", "listing", "gizlet.toml lists more than 8 screenshots.", SPEC)
     if not app:
@@ -341,6 +368,7 @@ def check_manifest(root):
         report("error", "version", "gizlet.toml needs a version that starts with a digit, such as 0.1.0.", SPEC)
     check_packages(spec.get("packages"))
     check_platforms(spec)
+    check_classification(spec)
     screenshots = spec.get("screenshots", [])
     screenshots = screenshots if isinstance(screenshots, list) else []
     check_listing(spec, screenshots)
