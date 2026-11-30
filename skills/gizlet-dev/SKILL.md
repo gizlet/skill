@@ -1,6 +1,6 @@
 ---
 name: gizlet-dev
-description: Create, design, build, package, or publish an original Gizlet game or app, or upgrade an existing repository to the current Gizlet project and CI conventions. Use when the user invokes gizlet/skill or requests a Gizlet project, release, or migration.
+description: Create, design, build, package, or publish an original Gizlet game or app, or upgrade an existing Gizlet project to the current repository and CI conventions.
 ---
 
 # Gizlet Developer

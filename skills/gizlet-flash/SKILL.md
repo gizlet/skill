@@ -1,11 +1,11 @@
 ---
 name: gizlet-flash
-description: Identify a connected microSD (TF) card, infer its intended Gizlet handheld from available evidence, and guide a fresh Gizlet OS installation or a data-preserving TF1 update using the official writer. Use for card setup, flashing, or first-boot troubleshooting.
+description: Identify a connected microSD (TF) card and help install or update Gizlet OS on it with the official command-line writer. Use for handheld card setup, flashing, or first-boot troubleshooting.
 ---
 
 # Gizlet Flash
 
-Match the user's language. Work on the host that has the card reader, or guide the user through the same steps on that host. The installation uses the public Gizlet OS release and needs no GitHub account or project repository.
+Match the user's language. Work on the host that has the card reader, or guide the user through the same steps on that host. The public Gizlet OS writer runs in Bash on macOS and Linux or in PowerShell on Windows. The command-line flow is independent of the desktop Launcher and requires no GitHub account.
 
 1. **Identify the card read-only.** Use the [card detection guide](references/card-detection.md) to locate the target and gather any board clues. Report the candidate card, board, and evidence. Stop after reporting findings if the user asked only to inspect the card.
 2. **Confirm the board and operation.** Use the device model already supplied by the user or ask for the exact model on the handheld if the card evidence is missing, ambiguous, or conflicting. Match the board to the official release manifest. Keep the stock TF1 as a backup and suggest a separate card for a fresh install. Offer an update for an existing Gizlet OS TF1 and reserve the games/data card in TF2 for its existing use.
