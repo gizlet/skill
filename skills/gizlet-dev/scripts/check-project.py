@@ -22,6 +22,7 @@ import tomllib
 
 SETUP = "references/project-setup.md"
 DEVELOPMENT = "references/development.md"
+DESKTOP = "references/desktop-packages.md"
 MIGRATION = "references/migration.md"
 RELEASE = "references/release.md"
 ASSETS = "references/cc0-assets.md"
@@ -32,6 +33,11 @@ VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}")
 TARGET = re.compile(r"[a-z0-9_]+(-[a-z0-9_.]+){2,3}")
 BUTTONS = ("dpad", "a", "b", "x", "y", "l", "r", "start", "select")
 TIERS = ("lite", "full")
+DESKTOP_TARGETS = {
+    "x86_64-pc-windows-msvc": "Windows x64",
+    "aarch64-apple-darwin": "macOS on Apple silicon",
+    "x86_64-apple-darwin": "macOS on Intel",
+}
 PLACEHOLDERS = ("PROJECT_NAME", "PURPOSE_SENTENCE", "RUN_DESCRIPTION", "BUILD_DESCRIPTION", "TEST_DESCRIPTION", "SKILL_REVISION")
 LICENSES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")
 LOCKFILES = {"Cargo.toml": "Cargo.lock", "pubspec.yaml": "pubspec.lock"}
@@ -241,6 +247,20 @@ def check_packages(packages):
         seen.add(pair)
 
 
+def check_platforms(spec):
+    packages = spec.get("packages")
+    if not isinstance(packages, list):
+        return
+    targets = {package.get("target") for package in packages if isinstance(package, dict)}
+    if not any(isinstance(target, str) and target.startswith("aarch64-unknown-linux-") for target in targets):
+        report("error", "platforms", "gizlet.toml declares no Gizlet OS package (aarch64-unknown-linux-gnu).", DESKTOP)
+    if spec.get("kind", "app") != "app":
+        return
+    for target, platform in DESKTOP_TARGETS.items():
+        if target not in targets:
+            report("warn", "platforms", f"gizlet.toml declares no {platform} package ({target}); add one or state in the README why the app cannot run there.", DESKTOP)
+
+
 def check_controls(controls):
     if not isinstance(controls, list) or not controls:
         report("warn", "controls", "gizlet.toml lists no controls; describe the buttons the app uses.", SPEC)
@@ -274,6 +294,7 @@ def check_manifest(root):
     if not (isinstance(spec.get("version"), str) and VERSION.fullmatch(spec["version"])):
         report("error", "version", "gizlet.toml needs a version that starts with a digit, such as 0.1.0.", SPEC)
     check_packages(spec.get("packages"))
+    check_platforms(spec)
     if not spec.get("description"):
         report("warn", "description", "gizlet.toml has no description, so the Store keeps the gizlet unlisted.", SPEC)
     if not spec.get("icon"):

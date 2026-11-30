@@ -12,7 +12,7 @@ Match the user's language. Resolve linked files relative to this skill directory
 - **New or undecided** → [decision tree](references/decision-tree.md). Start from what the user already said. Ask only questions whose answers change the project.
 - **Design a game, write a scene, or design an app** → [design](references/design.md). Deliver only the stage requested when the user asks to discuss.
 - **Design or update a Store card or listing art** → [Store card art](references/design.md#store-card-art) for the shell color, repeatable pattern, and icon.
-- **Build or extend** → [development](references/development.md). When sourcing art or audio, use the [CC0 catalog](references/cc0-assets.md).
+- **Build or extend** → [development](references/development.md). When sourcing art or audio, use the [CC0 catalog](references/cc0-assets.md). For the Gizlet OS, Windows, and macOS packages, use the [platform guide](references/desktop-packages.md).
 - **Check, fix, or upgrade an existing repo** → [check and fix guide](references/migration.md), starting with its project check script. Skip the creative interview unless the user also wants product changes.
 - **Publish** → [release](references/release.md). Check GitHub access early while continuing work that can run locally. Resume from the first unmet prerequisite once the user completes an interactive step.
 

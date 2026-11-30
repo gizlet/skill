@@ -1,0 +1,33 @@
+# Package for Gizlet OS, Windows, and macOS
+
+Every gizlet ships a Gizlet OS package. Apps also ship Windows and macOS packages by default, so Gizlet for Windows and Gizlet for macOS can install them from the Store.
+
+| Platform | `target` | `tier` | `entry` | CI runner |
+| --- | --- | --- | --- | --- |
+| Gizlet OS handhelds, required | `aarch64-unknown-linux-gnu` | `lite` | ARM64 ELF executable | `ubuntu-24.04-arm` |
+| Windows x64 | `x86_64-pc-windows-msvc` | `full` | `bin/NAME.exe`, an x64 PE executable | `windows-2025` |
+| macOS on Apple silicon | `aarch64-apple-darwin` | `full` | arm64 Mach-O executable | `macos-26` |
+| macOS on Intel | `x86_64-apple-darwin` | `full` | x86_64 Mach-O executable, cross-compiled | `macos-26` |
+
+The desktop Launchers run packages of either tier and ask for `full` first, so mark desktop packages `full`. Apple silicon Macs with Rosetta fall back to the Intel package. Each package holds its own executable, the assets it loads, license notices, `manifest.json`, and `CHECKSUMS`, built by the same packing script with the target as an argument. The Launchers start the entry with the package folder as the working directory and set `GIZLET_APP_DIR`, `GIZLET_SAVE_DIR`, `GIZLET_LANG`, and `GIZLET_PROFILE_ID`, as Gizlet OS does. The Store checks that each entry is an executable for its target.
+
+Leave out a desktop platform only when the app cannot work there, for example when it drives the handheld's display or hardware directly or is a `service`. Name the supported platforms in the README and give the reason for any left out. The project check warns about each missing desktop package.
+
+## Commands
+
+`./scripts/dev.sh package` with no target builds the Gizlet OS package as before. `./scripts/dev.sh package TARGET...` builds the named desktop targets on a host that can build them and writes their `.gzl` files to `dist/`. Fail with a clear message for a target the host cannot build. Let the packaging script take a `PYTHON` override, since Windows runners provide `python` rather than `python3`.
+
+## Rust + raylib
+
+Desktop builds leave out the `gizlet-os` feature, so `raylib-sys` builds a desktop raylib with CMake. Keep handheld-only code, such as evdev input, behind `cfg(all(target_os = "linux", feature = "gizlet-os"))`, and locate assets next to the executable rather than through absolute paths. Build each desktop target with `cargo build --release --locked --target TARGET`.
+
+- **Windows.** Follow [The Little Prince](https://github.com/gizlet/little-prince/tree/a881894d7e306fb70463c00ea7154efec61786ca), which ships an `x86_64-pc-windows-msvc` `full` package. Its `.cargo/config.toml` links the C runtime statically for the MSVC targets and points `CMAKE_TOOLCHAIN_FILE` at `scripts/msvc-static-crt.cmake`, so raylib uses the same runtime and the game needs no Visual C++ redistributable. `bindgen` needs libclang: set `LIBCLANG_PATH` to `C:\Program Files\LLVM\bin` on hosted runners. Building needs Windows with Visual Studio's C++ tools, CMake, and LLVM.
+- **macOS.** Build both targets on a Mac, adding them with `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. The linker signs the executables ad hoc and they link only system frameworks, so no Developer ID is needed. Check each with `file bin/NAME` and run the assembled package folder from its own directory with the `GIZLET_*` variables set before releasing. Install the released package with Gizlet for macOS when one is available, since no gizlet has published a macOS package through the Store before.
+
+## Flutter
+
+Desktop packages are not validated for Flutter. A Flutter macOS `.app` contains symbolic links, which a `.gzl` cannot hold, and a Windows build needs its DLLs beside the executable. Ship the Gizlet OS package and state this in the README until a Flutter desktop package has been installed and run through the Launchers.
+
+## CI
+
+The [Store CI template](../assets/store-ci.yml) runs one job per platform. Each uploads its packages as `gizlet-packages-PLATFORM`. A collect job merges them into the `gizlet-packages` artifact with `actions/upload-artifact/merge`, and the shared release job publishes them together, so a release waits until every platform packages. Remove the jobs for platforms the app leaves out. In a repository whose pull requests are checked from comments, add the same jobs to that workflow and include each one in the check's result.

@@ -12,7 +12,7 @@ permissions: {}
 
 jobs:
   package:
-    name: Test and package (ARM64)
+    name: Test and package (Gizlet OS)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
@@ -58,13 +58,74 @@ jobs:
         run: ./scripts/dev.sh package
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gizlet-packages
+          name: gizlet-packages-gizlet-os
           path: dist/*.gzl
           if-no-files-found: error
           overwrite: true
 
+  package-windows:
+    name: Test and package (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      PYTHON: python
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          lfs: true
+          persist-credentials: false
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: ./scripts/dev.sh test
+      - run: ./scripts/dev.sh package x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gizlet-packages-windows
+          path: dist/*.gzl
+          if-no-files-found: error
+          overwrite: true
+
+  package-macos:
+    name: Test and package (macOS)
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          lfs: true
+          persist-credentials: false
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: ./scripts/dev.sh test
+      - run: ./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gizlet-packages-macos
+          path: dist/*.gzl
+          if-no-files-found: error
+          overwrite: true
+
+  packages:
+    name: Collect packages
+    needs: [package, package-windows, package-macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gizlet-packages
+          pattern: gizlet-packages-*
+          delete-merged: true
+
   release:
-    needs: package
+    needs: packages
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) ||
       (github.event_name == 'workflow_dispatch' && github.ref_type == 'tag')

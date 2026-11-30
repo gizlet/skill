@@ -20,7 +20,9 @@ Use `scripts/dev.sh` as the common entry point and keep native build details beh
 | `./scripts/dev.sh run` | Run the desktop prototype with keyboard input and an available controller. |
 | `./scripts/dev.sh build` | Build the local executable using committed lockfiles where supported. |
 | `./scripts/dev.sh test` | Run automated tests without needing the physical handheld. |
-| `./scripts/dev.sh package` | Build the declared target packages and write current `.gzl` files to `dist/`. Fail when a declared package cannot be built. |
+| `./scripts/dev.sh package [TARGET...]` | Build the Gizlet OS package, or the named desktop targets, and write current `.gzl` files to `dist/`. Fail when a requested package cannot be built on this host. |
+
+Ship Windows and macOS packages alongside the Gizlet OS package unless the app cannot run there, as the [platform guide](desktop-packages.md) describes.
 
 For a new Rust project, copy [the Rust command adapter](../assets/rust-dev.sh) to `scripts/dev.sh`, make it executable, and commit `Cargo.lock`. It calls the app's own `scripts/package.sh` for device builds. For that device path, inspect a single revision of [Overeaten's build and packaging integration](https://github.com/gizlet/overeaten/tree/603e0e8ce458f6ea0c94e88cf462a44e881e647b). Adapt its `Cargo.toml` feature, `build.rs`, `scripts/zig-cc`, `scripts/package.sh`, and `scripts/pack.py` to the new app. Copy only integration code covered by its license and retain any notices. Use the project's own binary, metadata, assets, and licenses. The example packer assumes some optional metadata and a particular icon path, so adapt those fields to the project. It reads `gizlet.toml` with `tomllib`, which needs Python 3.11 or newer. macOS ships 3.9, so let `scripts/package.sh` take a `PYTHON` override and document it.
 
