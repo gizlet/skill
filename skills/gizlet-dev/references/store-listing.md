@@ -1,0 +1,43 @@
+# Polish the Store listing
+
+The listing is the first thing players see, on screens from the handheld's 640×480 to a large desktop window. Make every app's listing complete and good-looking before its first release, and keep it current with each release. The Store reads `gizlet.toml` and its files at the release tag, so listing changes reach players with the next version.
+
+## Where each field appears
+
+| Field | Shown |
+| --- | --- |
+| `cover` | The large cards on the Store home page and in the desktop Launchers' Discover, the top of the gizlet page, and the handheld Store at 640×360. Without a cover these places show the icon on a plain `color` background, which looks unfinished on a large screen. |
+| `icon` | Small cards, lists, the Library, the cartridge's label window, and the handheld Launcher at 128×128, cropped to rounded corners. |
+| `screenshots` | The gizlet page and the handheld Store's detail view at 640×480. |
+| `name`, `description` | Every card and the gizlet page. Cards cut descriptions to one or two lines. |
+| `color`, `pattern` | The cartridge shell, the gizlet page's header, and the background behind missing art. See [Store card art](design.md#store-card-art). |
+| `about` | The long description on the gizlet page. |
+| `controls` | The gizlet page and the handheld Store's detail view. |
+
+## Required for every app
+
+The [project check](../scripts/check-project.py) reports a missing item as an error. A `service` has no screen, so it needs no cover, screenshots, controls, or about pages.
+
+| Field | Requirement |
+| --- | --- |
+| `description` | One or two sentences, at most 500 characters, saying what the app is and why to open it. Lead with the experience, not "This app". Put the essential point in the first sentence, since cards cut the rest. |
+| `descriptions` | The same in Simplified Chinese (`zh-CN`), and in other languages the app's UI supports, such as `zh-TW` or `ja`. Add `names` when the name is translated. |
+| `icon` | A full-bleed square, 512×512 or larger, opaque to its edges, with no rounded corners, padding, or shadow. Gizlet crops it to rounded corners, so keep important detail away from the corners. It must read at 64×64. |
+| `cover` | Key art at 16:9, 1920×1080 recommended and at least 1280×720. Fill the frame edge to edge, keep the subject central since cards round the corners and small screens scale it down, and avoid small text. It must read at 640×360. Neither a screenshot nor the icon on a plain background. |
+| `screenshots` | Three to eight real captures at the handheld's 640×480, or 1280×960 from a desktop build: the core screen first, then distinct key screens. Capture a clean, attractive state of the current version, without debug overlays or placeholder data, in one consistent UI language. |
+| `color` | The dominant colour of the cover or icon, as `#RRGGBB`, so the cartridge and page match the art. |
+| `controls` | Every button the app uses, matching its actual bindings and the README, with `zh-CN` actions. |
+| `about` | Markdown pages in English and `zh-CN` covering what to do, the main features, tips, and credits. Leave build instructions to the README. |
+| `tags` | A few lowercase words players would search for. |
+
+## Make the art
+
+Keep each image's source, such as an SVG, a capture script, or a layered file, in `store/` beside the export.
+
+- **Screenshots.** Capture them from the running app at the exact size, for example through a capture mode or script that sets up each scene. Captures from a handheld are best. A desktop build at 640×480 or 1280×960 works when its rendering matches the handheld's.
+- **Cover.** Render a key scene at 1920×1080 with the app's own engine and assets, or compose one from the project's art. With the user's agreement, commissioned or generated art also works when the project may redistribute it. Record its source and license in `ASSETS.md`. The cover may carry the app's name in large type, but it needs no other text.
+- **Icon.** Draw a simple, bold subject that is recognisable at 64×64. Make it its own composition rather than a shrunken cover.
+
+## Review before committing
+
+Look at every image, not only the check's output. View the icon at 64×64 and 512×512, the cover at 640×360 and full size, and every screenshot at its own size. Read the description as a card cuts it. Compare the art across sizes for a consistent style and colour. Fix anything blurry, badly cropped, cluttered, outdated, or inconsistent. Report what you reviewed and any art the user still needs to supply.

@@ -22,6 +22,7 @@ import tomllib
 
 SETUP = "references/project-setup.md"
 DEVELOPMENT = "references/development.md"
+LISTING = "references/store-listing.md"
 DESKTOP = "references/desktop-packages.md"
 MIGRATION = "references/migration.md"
 RELEASE = "references/release.md"
@@ -33,6 +34,7 @@ VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}")
 TARGET = re.compile(r"[a-z0-9_]+(-[a-z0-9_.]+){2,3}")
 BUTTONS = ("dpad", "a", "b", "x", "y", "l", "r", "start", "select")
 TIERS = ("lite", "full")
+LANGUAGES = ("zh-CN",)
 DESKTOP_TARGETS = {
     "x86_64-pc-windows-msvc": "Windows x64",
     "aarch64-apple-darwin": "macOS on Apple silicon",
@@ -183,6 +185,8 @@ def check_icon(icon, info):
     width, height, alpha = info
     if width != height or width < 256:
         report("error", "icon", f"{icon} is {width}x{height}; the icon must be a square of at least 256x256.", RELEASE)
+    elif width < 512:
+        report("warn", "icon", f"{icon} is {width}x{height}; export the icon at 512x512 or larger.", LISTING)
     if alpha is None:
         return
     corners = [alpha(x, y) for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1))]
@@ -204,9 +208,50 @@ def check_art(root, spec, screenshots):
         elif role == "icon":
             check_icon(file, info)
         elif role == "cover" and (info[0] * 9 != info[1] * 16 or info[0] < 1280):
-            report("warn", "art", f"{file} is {info[0]}x{info[1]}; the cover should be 16:9 and at least 1280x720.", SPEC)
+            report("error", "art", f"{file} is {info[0]}x{info[1]}; the cover must be 16:9 and at least 1280x720.", LISTING)
         elif role == "screenshot" and info[:2] not in ((640, 480), (1280, 960)):
-            report("warn", "art", f"{file} is {info[0]}x{info[1]}; screenshots should be 640x480 or 1280x960 captures.", SPEC)
+            report("error", "art", f"{file} is {info[0]}x{info[1]}; screenshots must be 640x480 or 1280x960 captures.", LISTING)
+
+
+def untranslated(spec, field):
+    values = spec.get(field)
+    return [language for language in LANGUAGES if not (isinstance(values, dict) and values.get(language))]
+
+
+def check_listing(spec, screenshots):
+    app = spec.get("kind", "app") == "app"
+    description = spec.get("description")
+    if not (isinstance(description, str) and description.strip()):
+        report("error", "listing", "gizlet.toml has no description, so the Store keeps the gizlet unlisted.", LISTING)
+    elif len(description) > 500:
+        report("error", "listing", "The description is longer than 500 characters.", SPEC)
+    elif len(description) < 60:
+        report("warn", "listing", "The description is too short to say what the app is and why to open it.", LISTING)
+    missing = untranslated(spec, "descriptions")
+    if missing:
+        report("error", "listing", f"gizlet.toml has no descriptions for {', '.join(missing)}.", LISTING)
+    if not spec.get("icon"):
+        report("error", "listing", "gizlet.toml names no icon, so the Store keeps the gizlet unlisted.", LISTING)
+    if not spec.get("color"):
+        report("error", "listing", "gizlet.toml has no color to match the cartridge and page to the art.", LISTING)
+    if not spec.get("tags"):
+        report("warn", "listing", "gizlet.toml has no tags for search.", LISTING)
+    if len(screenshots) > 8:
+        report("error", "listing", "gizlet.toml lists more than 8 screenshots.", SPEC)
+    if not app:
+        return
+    if not spec.get("cover"):
+        report("error", "listing", "gizlet.toml names no cover, so large Store and Launcher cards show the icon on a plain background.", LISTING)
+    if not screenshots:
+        report("error", "listing", "gizlet.toml lists no screenshots; add real 640x480 captures of the app.", LISTING)
+    elif len(screenshots) < 3:
+        report("warn", "listing", f"gizlet.toml lists {len(screenshots)} screenshot(s); show at least 3 key screens.", LISTING)
+    if not spec.get("about"):
+        report("error", "listing", "gizlet.toml names no about pages for the gizlet page.", LISTING)
+    else:
+        missing = untranslated(spec, "about")
+        if missing:
+            report("error", "listing", f"gizlet.toml has no about page for {', '.join(missing)}.", LISTING)
 
 
 def check_files(root):
@@ -261,9 +306,10 @@ def check_platforms(spec):
             report("warn", "platforms", f"gizlet.toml declares no {platform} package ({target}); add one or state in the README why the app cannot run there.", DESKTOP)
 
 
-def check_controls(controls):
+def check_controls(controls, app):
     if not isinstance(controls, list) or not controls:
-        report("warn", "controls", "gizlet.toml lists no controls; describe the buttons the app uses.", SPEC)
+        if app:
+            report("error", "controls", "gizlet.toml lists no controls; describe the buttons the app uses.", LISTING)
         return
     if len(controls) > 12:
         report("error", "controls", "gizlet.toml lists more than 12 controls.", SPEC)
@@ -295,16 +341,9 @@ def check_manifest(root):
         report("error", "version", "gizlet.toml needs a version that starts with a digit, such as 0.1.0.", SPEC)
     check_packages(spec.get("packages"))
     check_platforms(spec)
-    if not spec.get("description"):
-        report("warn", "description", "gizlet.toml has no description, so the Store keeps the gizlet unlisted.", SPEC)
-    if not spec.get("icon"):
-        report("warn", "icon", "gizlet.toml names no icon, so the Store keeps the gizlet unlisted.", SPEC)
     screenshots = spec.get("screenshots", [])
     screenshots = screenshots if isinstance(screenshots, list) else []
-    if not screenshots:
-        report("warn", "screenshots", "gizlet.toml lists no screenshots; add real 640x480 captures of the app.", SPEC)
-    elif len(screenshots) > 8:
-        report("error", "screenshots", "gizlet.toml lists more than 8 screenshots.", SPEC)
+    check_listing(spec, screenshots)
     files = [spec[key] for key in ("icon", "cover", "pattern") if key in spec] + screenshots
     about = spec.get("about", {})
     for language, page in (about.items() if isinstance(about, dict) else []):
@@ -315,7 +354,7 @@ def check_manifest(root):
         if not (canonical(file) and (root / file).is_file()):
             report("error", "files", f"gizlet.toml names {file}, which is not a file in the repository.", SPEC)
     check_art(root, spec, screenshots)
-    check_controls(spec.get("controls"))
+    check_controls(spec.get("controls"), spec.get("kind", "app") == "app")
 
 
 def check_commands(root):

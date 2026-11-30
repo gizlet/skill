@@ -19,4 +19,4 @@ Run `./scripts/dev.sh test`, and `./scripts/dev.sh run` where a display is avail
 
 ## Refine
 
-Make each later step its own commit, or its own pull request once the repository uses them. Typical steps are the core loop or first flow, controls and device checks, art and audio, Store metadata and art, and CI and release. Keep `./scripts/dev.sh test` passing at each commit. When commands, controls, structure, or rules change, update `README.md` and `AGENTS.md` in the same change.
+Make each later step its own commit, or its own pull request once the repository uses them. Typical steps are the core loop or first flow, controls and device checks, art and audio, the [Store listing](store-listing.md), and CI and release. Keep `./scripts/dev.sh test` passing at each commit. When commands, controls, structure, or rules change, update `README.md` and `AGENTS.md` in the same change.
