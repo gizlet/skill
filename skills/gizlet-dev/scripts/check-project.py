@@ -22,6 +22,7 @@ import tomllib
 
 SETUP = "references/project-setup.md"
 DEVELOPMENT = "references/development.md"
+SERVICES = f"{DEVELOPMENT}#services"
 LISTING = "references/store-listing.md"
 CLASSIFICATION = f"{LISTING}#classification"
 DESKTOP = "references/desktop-packages.md"
@@ -298,14 +299,14 @@ def check_files(root):
         report("warn", "gitignore", ".gitignore does not ignore dist/, where packages are written.", SETUP)
 
 
-def check_packages(packages):
+def check_packages(packages, service):
     if not isinstance(packages, list) or not packages:
         report("error", "packages", "gizlet.toml declares no [[packages]].", SPEC)
         return
     seen = set()
     for index, package in enumerate(packages):
         package = package if isinstance(package, dict) else {}
-        target, tier, entry = (package.get(key) for key in ("target", "tier", "entry"))
+        target, tier, entry, settings = (package.get(key) for key in ("target", "tier", "entry", "settings"))
         where = f"packages[{index}]"
         if not (isinstance(target, str) and TARGET.fullmatch(target)):
             report("error", "packages", f"{where} needs a target triple.", SPEC)
@@ -313,6 +314,10 @@ def check_packages(packages):
             report("error", "packages", f"{where} needs tier lite or full.", SPEC)
         if not canonical(entry):
             report("error", "packages", f"{where} needs an entry path relative to the package root.", SPEC)
+        if service and not canonical(settings):
+            report("error", "settings", f"{where} needs a settings path: Gizlet OS v0.4.30 and newer refuse a service without its settings program.", SERVICES)
+        if not service and settings is not None:
+            report("error", "settings", f"{where} names a settings program, which only a service has.", SPEC)
         pair = (str(target), str(tier))
         if pair in seen:
             report("error", "packages", f"{where} repeats {pair[0]} {pair[1]}.", SPEC)
@@ -366,7 +371,7 @@ def check_manifest(root):
         report("error", "name", "gizlet.toml needs a name of at most 80 characters.", SPEC)
     if not (isinstance(spec.get("version"), str) and VERSION.fullmatch(spec["version"])):
         report("error", "version", "gizlet.toml needs a version that starts with a digit, such as 0.1.0.", SPEC)
-    check_packages(spec.get("packages"))
+    check_packages(spec.get("packages"), spec.get("kind", "app") == "service")
     check_platforms(spec)
     check_classification(spec)
     screenshots = spec.get("screenshots", [])

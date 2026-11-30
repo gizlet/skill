@@ -38,6 +38,10 @@ The published runtime builds flutter-pi without its GStreamer audio and video pl
 
 For CI, keep the Store CI template's artifact and release job and replace its Rust and raylib steps with the pinned Flutter SDK, `./scripts/dev.sh test`, and `./scripts/dev.sh package`. Live's `tool/ci.sh` and `store-release.yml` build on an ARM64 Linux runner.
 
+### Services
+
+A service (`kind = "service"`) runs in the background without a screen, so it ships a settings program as well: its own full-screen, controller-first interface for signing in and changing its configuration. Name it in each `[[packages]]` entry as `settings = "bin/NAME-settings"`, a path inside the package like `entry`. Gizlet OS v0.4.30 and newer refuse to install a service without one and show an installed one as needing an update, and the launcher has no other way to configure a service. Write the program like an app, at 640×480 with the D-pad, A and B, following `GIZLET_SWAP_AB` and `GIZLET_LANG`; Rust + raylib suits it. The launcher opens it from the service's page and passes `GIZLET_SERVICE_ID`, `GIZLET_SERVICE_DIR`, `GIZLET_STATE_DIR` (also `HOME`), where it keeps the configuration, and `GIZLET_RUNTIME_DIR`, where the running service keeps its sockets. The [launcher's settings contract](https://github.com/gizlet/os/blob/main/launcher/README.md#settings) has the details. [Gizlet Tailscale](https://github.com/gizlet/tailscale) is an example: its Rust + raylib program in `settings/` loads the runtime's raylib, draws an on-screen keyboard and QR codes, and asks the service's helper for the page and its changes.
+
 ## Playable or usable on device
 
 If the handheld needs a Gizlet OS system card, first use `$gizlet-flash` to prepare TF1. [Gizlet Flash instructions](https://github.com/gizlet/skill/tree/main/skills/gizlet-flash)
