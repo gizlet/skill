@@ -19,3 +19,17 @@ Use structured scene data in the game's own stack for simple dialogue. Consider 
 ## Apps
 
 Write one path from launch to the top task. Describe initial focus, how directional input and confirm/back traverse the screen, the empty and error states, and what persists. State the data source, what permissions it needs, and whether there is an offline path. Test that the intended user can finish the top task using the input available on their target device.
+
+## Store card art
+
+Treat a Gizlet Store card as separate layers: `color` sets the cartridge shell, `pattern` adds an optional repeating motif over it, and `icon` fills the square label window. For a new or redesigned card, consider a subtle motif drawn from the gizlet's theme. Use a plain shell if it suits the design or the user requests one. Keep the icon full-bleed without pre-rounded transparent corners because the Store clips the label window.
+
+For a patterned card, save a seamless 512×512 PNG or WebP tile with transparency. Set it at the top level of `gizlet.toml` next to the chosen color and icon.
+
+```toml
+color = "#6C8CFF"
+pattern = "store/pattern.png"
+icon = "store/icon.png"
+```
+
+The Store repeats the same tile every 128 CSS pixels on the shell and every 256 CSS pixels in the listing header. Keep it faint and lightweight. Preview both surfaces over the chosen color and check the tile seams, title readability, and separation from the icon. See the [Store metadata specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md#fields).

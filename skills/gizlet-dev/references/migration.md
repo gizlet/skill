@@ -15,6 +15,7 @@ Invocation examples
 3. Review what the script cannot judge:
    - `README.md` and `AGENTS.md` describe the actual purpose, commands, controls, structure, and stack rules, as the [project setup guide](project-setup.md) lists.
    - `[[controls]]` in `gizlet.toml` match the app's real bindings. The description, icon, cover, and screenshots are current, and screenshots are real captures as the [format specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md) requires.
+   - The Store icon fills its label window. If the listing declares a `pattern`, check its format, seams, and legibility on the card and listing header using the [Store card art guide](design.md#store-card-art). A plain shell is valid.
    - The app meets the [device rules](development.md#playable-or-usable-on-device): the 640×480 screen, controller and keyboard paths, `GIZLET_SWAP_AB`, `GIZLET_LANG`, and state under `GIZLET_SAVE_DIR`.
    - Copied code keeps its license notices, and redistributed assets and runtime components are recorded with their licenses.
    - Pull requests build and test the package. A changed version on `main` publishes once through the shared Store release workflow, and a matching `v<version>` tag can retry. The Store's latest release is `ready`, and any warnings are explained.
