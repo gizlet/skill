@@ -26,10 +26,11 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | --- | --- |
 | Choose a project and talk through the intended audience | [Decision tree](skills/gizlet-dev/references/decision-tree.md) |
 | Define the gameplay, write a scene, or design an app | [Design](skills/gizlet-dev/references/design.md) |
+| Create the project repository and its first commit | [Project setup](skills/gizlet-dev/references/project-setup.md) |
 | Find game art, interface icons, and sounds | [CC0 asset catalog](skills/gizlet-dev/references/cc0-assets.md) |
 | Build locally and test on handhelds | [Development](skills/gizlet-dev/references/development.md) |
 | Upgrade an existing repository and publish | [Migration](skills/gizlet-dev/references/migration.md) and [release guide](skills/gizlet-dev/references/release.md) |
 | Identify a TF card, install or update Gizlet OS from the command line, and check first boot | [Flashing skill](skills/gizlet-flash/SKILL.md) |
 | Install the Gizlet Launcher for macOS or Windows | [Desktop skill](skills/gizlet-desktop/SKILL.md) |
 
-When you work on a Gizlet in its own checkout, the agent reuses that repository. When you start a project outside its own Gizlet checkout, the agent guides you through creating a dedicated local Git repository. If you request publication, it can create the GitHub repository once the owner, name, and visibility are clear. If you need a GitHub account or need to sign in, the agent guides you through the browser. GitHub Actions publishes to the Store using its own identity. Handheld playtesting requires a physical device.
+When you work on a Gizlet in its own checkout, the agent reuses that repository. When you start a project outside its own Gizlet checkout, the agent guides you through creating a dedicated local Git repository. Its first commit holds a runnable skeleton with `README.md`, `AGENTS.md`, `gizlet.toml`, and the license you choose. Later changes refine it in separate commits. If you request publication, it can create the GitHub repository once the owner, name, and visibility are clear. If you need a GitHub account or need to sign in, the agent guides you through the browser. GitHub Actions publishes to the Store using its own identity. Handheld playtesting requires a physical device.
