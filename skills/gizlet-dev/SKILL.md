@@ -1,6 +1,6 @@
 ---
 name: gizlet-dev
-description: Create, design, build, package, or publish an original Gizlet game or app, prepare Gizlet Store metadata and listing art, or check and upgrade an existing Gizlet project.
+description: Create, design, build, package, or publish an original Gizlet game or app, diagnose stutter and optimize performance, prepare Gizlet Store metadata and listing art, or check and upgrade an existing Gizlet project.
 ---
 
 # Gizlet Developer
@@ -14,6 +14,7 @@ Match the user's language. Resolve linked files relative to this skill directory
 - **Write or update `gizlet.toml` metadata** → [Store classification](references/store-listing.md#classification). Fill in `kind`, the app's `category`, and any matching `subcategories` from the official catalog.
 - **Design or update a Store card or listing art** → [Store card art](references/design.md#store-card-art) for the shell color, repeatable pattern, and icon.
 - **Build or extend** → [development](references/development.md). When sourcing art or audio, use the [CC0 catalog](references/cc0-assets.md). For the Gizlet OS, Windows, and macOS packages, use the [platform guide](references/desktop-packages.md).
+- **Optimize performance or investigate a slowdown** → use the [performance guide](references/performance.md) to recommend one likely cause, a test that can rule it out, and a stopping condition. For a diagnosis-only request, deliver that plan.
 - **Check, fix, or upgrade an existing repo** → [check and fix guide](references/migration.md), starting with its project check script. Skip the creative interview unless the user also wants product changes.
 - **Publish** → [release](references/release.md), with a complete [Store listing](references/store-listing.md). Check GitHub access early while continuing work that can run locally. Resume from the first unmet prerequisite once the user completes an interactive step.
 
