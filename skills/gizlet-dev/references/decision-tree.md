@@ -2,6 +2,8 @@
 
 Use this tree for a new or substantially redesigned Gizlet. Treat each answer as an optional input. Skip any node already answered and apply the user's constraints before suggesting defaults. Ask one short round of up to three questions at a time. Keep choices playful when the user wants inspiration and accept free-form answers. If the user asks you to decide, select a coherent direction and state the assumptions.
 
+A request may name no idea at all, such as "help me develop an app and publish it to the Gizlet Store". Treat that as the start of an interview, not as a missing input: open with your first round of questions. Do not create a repository, write code, or publish until the user has confirmed the goal described in [The goal for review](#the-goal-for-review).
+
 ```mermaid
 flowchart TD
     Start["Identify the requested outcome"] --> Route{"What does the user need?"}
@@ -15,10 +17,12 @@ flowchart TD
     Game --> Loop["Choose the core action, variation and one playable slice"]
     Kind -->|App| App["Ask about top task, content source and offline needs"]
     App --> Flow["Choose a short controller flow and data source"]
-    Loop --> Scope["Agree on scope, target and acceptance checks"]
-    Flow --> Scope
-    Scope -->|Design only| Draft["Deliver the design or scene"]
-    Scope -->|Build| Project["Reuse the matching project repo or initialize a new one with its initial commit"]
+    Loop --> Goal["Write the goal: what, for whom, scope, target, acceptance checks, publication"]
+    Flow --> Goal
+    Goal --> Review{"Does the user confirm?"}
+    Review -->|Changes requested| Goal
+    Review -->|Design only| Draft["Deliver the design or scene"]
+    Review -->|Build confirmed| Project["Reuse the matching project repo or initialize a new one with its initial commit"]
     Project --> Build["Refine in focused commits: implement, run, test and package"]
     Build -->|Publish requested| Publish
     Publish --> Verify["Verify the exact release and return the install link"]
@@ -29,6 +33,20 @@ flowchart TD
 Find out who it is for, what they enjoy or need, and the situation where they will use it. A child, a partner, a friend, the requester, and a broad audience are all useful answers. Ask for an approximate age range only if it changes reading level, controls, or content. Ask for favorite themes or routines when they would change the experience. Apply preferences the user actually describes.
 
 Use the target device the user provides. Default to the R36S when the user wants a Gizlet handheld release and leaves the device open. Record useful answers in the brief using non-identifying details and avoid asking for personal details unrelated to design.
+
+## The goal for review
+
+After the questions, and before any work, write the goal as one short message the user can read in a minute, and ask them to confirm it. Cover:
+
+- **What:** the game or app in one or two sentences, with its one signature mechanic or top task.
+- **For whom and when:** the audience and the situation where it is used, with a session length for games.
+- **Scope:** the smallest playable or usable slice to build first, and what is left out.
+- **Target:** the device, stack and input, such as the R36S at 640×480 with the D-pad, A and B, and the stack the [development guide](development.md) recommends for it.
+- **Acceptance checks:** how you will know it works, split into what you can check on the desktop, in CI and in the Store, and what needs a real handheld.
+- **Publication:** the Store listing languages, the GitHub owner, repository name and visibility if known, and that releases are published from GitHub Actions.
+- **Assumptions:** every choice you made for the user because they said "you decide".
+
+Wait for an answer. Treat only a clear approval as confirmation. When the user asks for changes, revise the goal and show it again. Once they confirm, work to the goal without asking again, and ask only when a new fact would change it: tell the user what changed and get a new confirmation before going on. Keep the confirmed goal in the repository's `README.md` or `AGENTS.md`, so later sessions know what was agreed.
 
 ## Game route
 
