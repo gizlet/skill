@@ -9,7 +9,7 @@ Match the user's language. Resolve linked files relative to this skill directory
 
 ## Choose the route
 
-- **New or undecided** → [decision tree](references/decision-tree.md). Start from what the user already said. Ask only questions whose answers change the project.
+- **New or undecided** → [decision tree](references/decision-tree.md). Start from what the user already said, even when that is only "develop an app". Interview the user with questions whose answers change the project, then write the goal and have the user confirm it before you build or publish anything.
 - **Design a game, write a scene, or design an app** → [design](references/design.md). Deliver only the stage requested when the user asks to discuss.
 - **Write or update `gizlet.toml` metadata** → [Store classification](references/store-listing.md#classification). Fill in `kind`, the app's `category`, and any matching `subcategories` from the official catalog.
 - **Design or update a Store card or listing art** → [Store card art](references/design.md#store-card-art) for the shell color, repeatable pattern, and icon.
@@ -26,6 +26,6 @@ For build, migration, and publication requests, resolve the repository for the g
 - For a new game or app without a matching repository, guide the user to create a dedicated project. Once the project name is clear, use the working directory if it is empty or is a Git repository with no commits and no files, which the user likely prepared for the project. Otherwise initialize a local Git repository on `main` in a separate directory, outside any unrelated checkout. Make the initial commit on `main` as the [project setup guide](references/project-setup.md) describes. For a requested publication, follow the [GitHub repository setup](references/release.md) to create the corresponding remote. Continue local work while the user finishes account registration or browser authorization.
 - For publication or migration of an existing project whose checkout cannot be identified, ask where its repository or source is. Use it as the source for the requested work.
 
-For a new build-and-publish request, use the decision tree, agree a small playable or usable scope, and make the initial commit. Then refine, test, package, publish, and verify the exact release in the Store. Use explicitly chosen defaults when the user delegates the design.
+For a new build-and-publish request, use the decision tree: interview the user, write the goal for review and wait for the user to confirm it. Only then make the initial commit, and refine, test, package, publish, and verify the exact release in the Store. Use explicitly chosen defaults when the user delegates the design, and list them in the goal.
 
 Use the current Gizlet schema and runtime as the source of truth. Report local, CI, Store, and real-device verification based on the checks actually performed.
