@@ -6,7 +6,11 @@ For new games, agree on the player entry points when choosing the stack. For an 
 
 Implement `./scripts/dev.sh web` to build the game into `dist/web/index.html`. Include its assets and licenses, resolve paths relative to the project site, and yield each frame to the browser. Support keyboard and touch for the main flow. For a native game, share its rules and assets with the browser target. `./scripts/dev.sh test-web` should serve the output under a repository subpath and exercise a playable round in a browser.
 
-Copy [pages.yml](../assets/pages.yml) into `.github/workflows/`, adding the game's pinned build and browser prerequisites before the commands. Once publication is authorized, select **Settings → Pages → Source → GitHub Actions**. The Pages API also accepts `build_type: workflow`. Verify the deployed address from the job output on `main`. Open it directly and embedded, check asset loads and play a round. For a public GitHub project site offering embedded play on the Gizlet Store, set the top-level `web_play = true` in the release's `gizlet.toml`. The player runs at `https://OWNER.github.io/REPO/` in a sandboxed frame. Keep it usable there without sign-in or privileged browser APIs.
+Copy [pages.yml](../assets/pages.yml) into `.github/workflows/`, adding the game's pinned build and browser prerequisites before the commands. Once publication is authorized, select **Settings → Pages → Source → GitHub Actions**. For a public GitHub project site set `web_play = true` in the release's `gizlet.toml`. The Store's **Play online** button opens the Pages game in a separate window. Verify that opening the cartridge only shows its details and that closing the player returns to them.
+
+For a canvas game, adapt the [handheld shell](../assets/handheld.html), [styles](../assets/handheld.css) and [input adapter](../assets/handheld.js) to the game's title, scripts and actual bindings. Put a focusable screen above the physical buttons and keyboard legend. Scope input to the player, release held buttons when focus leaves it, and preserve browser shortcuts. Check a keyboard round and touch input from the deployed site.
+
+When adapting an already published game into a reference fork, keep one discoverable cartridge. Publish the player from the original repository and use `publish = false` on the example fork when it also needs release packages. This keeps the original game's installs, votes and links together.
 
 ## Download from Releases
 
