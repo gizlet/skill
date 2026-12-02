@@ -1,5 +1,42 @@
 const screen = document.querySelector("#canvas");
 const buttons = new Map([...document.querySelectorAll("[data-button]")].map(button => [button.dataset.button, button]));
+const shell = screen.closest(".handheld");
+const keyLabels = document.querySelector("#key-labels");
+const labelTitle = document.querySelector("#key-labels-title");
+if (navigator.language.toLowerCase().startsWith("zh")) labelTitle.textContent = "键盘映射";
+const primaryKeys = { up: "W ↑", down: "S ↓", left: "A ←", right: "D →", a: "Enter", b: "J", x: "I", y: "U", l: "Q", r: "E", start: "P", select: "M" };
+const shortcuts = { up: "ArrowUp W", down: "ArrowDown S", left: "ArrowLeft A", right: "ArrowRight D" };
+for (const [action, button] of buttons) {
+  const label = document.createElement("kbd");
+  label.textContent = primaryKeys[action];
+  label.setAttribute("aria-hidden", "true");
+  button.setAttribute("aria-keyshortcuts", shortcuts[action] ?? primaryKeys[action]);
+  button.append(label);
+}
+keyLabels.addEventListener("click", () => {
+  const shown = shell.classList.toggle("show-keys");
+  keyLabels.setAttribute("aria-pressed", String(shown));
+});
+function publishViewport() {
+  const { width, height } = screen.getBoundingClientRect();
+  if (!width || !height) return;
+  const pixelRatio = window.devicePixelRatio || 1;
+  const previous = window.gizletViewport;
+  if (previous && previous.width === width && previous.height === height && previous.pixelRatio === pixelRatio) return;
+  const viewport = { width, height, aspectRatio: width / height, pixelRatio, pixelWidth: Math.max(1, Math.round(width * pixelRatio)), pixelHeight: Math.max(1, Math.round(height * pixelRatio)) };
+  window.gizletViewport = viewport;
+  window.dispatchEvent(new CustomEvent("gizlet:resize", { detail: viewport }));
+}
+function watchScale() {
+  matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener("change", () => {
+    publishViewport();
+    watchScale();
+  }, { once: true });
+}
+new ResizeObserver(publishViewport).observe(screen);
+window.addEventListener("resize", publishViewport);
+publishViewport();
+watchScale();
 const bindings = {
   up: ["ArrowUp", "ArrowUp", 38], down: ["ArrowDown", "ArrowDown", 40],
   left: ["ArrowLeft", "ArrowLeft", 37], right: ["ArrowRight", "ArrowRight", 39],
@@ -49,6 +86,10 @@ for (const type of ["keydown", "keyup"]) {
     if (generated.has(event)) return;
     if (event.code === "Tab") { event.stopImmediatePropagation(); return; }
     if (!held.has(event.code) && (event.metaKey || event.altKey || event.ctrlKey || event.isComposing)) return;
+    if (event.target.closest?.("#key-labels")) {
+      if (keyboard[event.code]) event.stopImmediatePropagation();
+      return;
+    }
     if (event.target.closest?.("input,textarea,select,[contenteditable=true]")) return;
     const focused = event.target.closest?.("button[data-button]");
     const action = focused && ["Space", "Enter"].includes(event.code) ? focused.dataset.button : keyboard[event.code];

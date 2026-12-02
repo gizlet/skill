@@ -5,7 +5,7 @@
 <title>GAME_TITLE · Gizlet</title>
 <link rel="stylesheet" href="./handheld.css">
 <main class="handheld">
-  <div class="shoulders"><button data-button="l" aria-label="L">L</button><button data-button="r" aria-label="R">R</button></div>
+  <div class="shoulders"><button data-button="l" aria-label="L">L</button><button id="key-labels" type="button" aria-pressed="false"><span aria-hidden="true">⌨</span> <span id="key-labels-title">Key labels</span></button><button data-button="r" aria-label="R">R</button></div>
   <section class="bezel" aria-labelledby="game-title">
     <header><h1 id="game-title">GAME_TITLE</h1><span class="brand">GIZLET</span></header>
     <div class="screen"><canvas id="canvas" width="640" height="480" tabindex="0" aria-labelledby="game-title"></canvas><p id="status" role="status">Loading…</p></div>
@@ -19,11 +19,6 @@
     <div class="face">
       <button data-button="x">X</button><button data-button="y">Y</button><button data-button="a">A</button><button data-button="b">B</button>
     </div>
-  </div>
-  <div class="mapping" aria-label="Keyboard mapping">
-    <span>✥ <kbd>↑ ↓ ← →</kbd></span><span>A <kbd>Enter</kbd></span><span>B <kbd>J</kbd></span>
-    <span>X <kbd>I</kbd></span><span>Y <kbd>U</kbd></span><span>L / R <kbd>Q / E</kbd></span>
-    <span>Start <kbd>P</kbd></span><span>Select <kbd>M</kbd></span>
   </div>
 </main>
 <script type="module" src="./handheld.js"></script>
