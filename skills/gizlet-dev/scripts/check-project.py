@@ -26,6 +26,7 @@ SERVICES = f"{DEVELOPMENT}#services"
 LISTING = "references/store-listing.md"
 CLASSIFICATION = f"{LISTING}#classification"
 DESKTOP = "references/desktop-packages.md"
+DESKTOP_INPUT = "references/desktop-input.md"
 MIGRATION = "references/migration.md"
 RELEASE = "references/release.md"
 ASSETS = "references/cc0-assets.md"
@@ -338,6 +339,15 @@ def check_platforms(spec):
             report("warn", "platforms", f"gizlet.toml declares no {platform} package ({target}); add one or state in the README why the app cannot run there.", DESKTOP)
 
 
+def check_desktop_input(root, spec):
+    packages = spec.get("packages")
+    targets = {package.get("target") for package in packages if isinstance(package, dict)} if isinstance(packages, list) else set()
+    if spec.get("kind", "app") != "app" or not targets & DESKTOP_TARGETS.keys():
+        return
+    if git(root, "grep", "--untracked", "-q", "GIZLET_INPUT_CONFIG", "--", ".").returncode != 0:
+        report("warn", "input", "The app ships desktop packages but never reads GIZLET_INPUT_CONFIG, so the Launchers' key and controller settings do not reach it.", DESKTOP_INPUT)
+
+
 def check_controls(controls, app):
     if not isinstance(controls, list) or not controls:
         if app:
@@ -373,6 +383,7 @@ def check_manifest(root):
         report("error", "version", "gizlet.toml needs a version that starts with a digit, such as 0.1.0.", SPEC)
     check_packages(spec.get("packages"), spec.get("kind", "app") == "service")
     check_platforms(spec)
+    check_desktop_input(root, spec)
     check_classification(spec)
     screenshots = spec.get("screenshots", [])
     screenshots = screenshots if isinstance(screenshots, list) else []
