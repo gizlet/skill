@@ -4,18 +4,26 @@ const shell = screen.closest(".handheld");
 const keyLabels = document.querySelector("#key-labels");
 const labelTitle = document.querySelector("#key-labels-title");
 if (navigator.language.toLowerCase().startsWith("zh")) labelTitle.textContent = "键盘映射";
-const primaryKeys = { up: "W ↑", down: "S ↓", left: "A ←", right: "D →", a: "Enter", b: "J", x: "I", y: "U", l: "Q", r: "E", start: "P", select: "M" };
-const shortcuts = { up: "ArrowUp W", down: "ArrowDown S", left: "ArrowLeft A", right: "ArrowRight D" };
+const shortcuts = {
+  up: ["ArrowUp"], down: ["ArrowDown"], left: ["ArrowLeft"], right: ["ArrowRight"],
+  a: ["Digit1", "Enter"], b: ["Digit2", "Escape"], x: ["Digit3"], y: ["Digit4"],
+  select: ["Digit5"], start: ["Digit6"], l: ["BracketLeft"], r: ["BracketRight"],
+};
+const keyNames = { BracketLeft: "[", BracketRight: "]" };
+const keyCaps = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Enter: "↵", Escape: "Esc" };
+const keyboard = Object.fromEntries(Object.entries(shortcuts).flatMap(([action, codes]) => codes.map(code => [code, action])));
 for (const [action, button] of buttons) {
+  const keys = shortcuts[action].map(code => keyNames[code] ?? code.replace(/^Digit/, ""));
   const label = document.createElement("kbd");
-  label.textContent = primaryKeys[action];
+  label.textContent = keys.map(key => keyCaps[key] ?? key).join(" ");
   label.setAttribute("aria-hidden", "true");
-  button.setAttribute("aria-keyshortcuts", shortcuts[action] ?? primaryKeys[action]);
+  button.setAttribute("aria-keyshortcuts", keys.join(" "));
   button.append(label);
 }
-keyLabels.addEventListener("click", () => {
+keyLabels.addEventListener("click", event => {
   const shown = shell.classList.toggle("show-keys");
   keyLabels.setAttribute("aria-pressed", String(shown));
+  if (event.detail) screen.focus({ preventScroll: true });
 });
 function publishViewport() {
   const { width, height } = screen.getBoundingClientRect();
@@ -51,10 +59,6 @@ const bindings = {
   left: ["ArrowLeft", "ArrowLeft", 37], right: ["ArrowRight", "ArrowRight", 39],
   a: ["Enter", "Enter", 13], b: ["KeyJ", "j", 74], x: ["KeyI", "i", 73], y: ["KeyU", "u", 85],
   l: ["KeyQ", "q", 81], r: ["KeyE", "e", 69], start: ["KeyP", "p", 80], select: ["Tab", "Tab", 9],
-};
-const keyboard = {
-  ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right",
-  Enter: "a", Space: "a", KeyK: "a", Backspace: "b", KeyJ: "b", KeyI: "x", KeyU: "y", KeyQ: "l", KeyE: "r", KeyP: "start", Escape: "start", KeyM: "select",
 };
 const held = new Map();
 const active = new Map();
@@ -101,8 +105,8 @@ for (const type of ["keydown", "keyup"]) {
     }
     if (event.code === "Tab") { event.stopImmediatePropagation(); return; }
     if (event.metaKey || event.altKey || event.ctrlKey || event.isComposing) return;
-    if (event.target.closest?.("#key-labels")) {
-      if (keyboard[event.code]) event.stopImmediatePropagation();
+    if (event.target.closest?.("#key-labels") && ["Space", "Enter"].includes(event.code)) {
+      event.stopImmediatePropagation();
       return;
     }
     if (event.target.closest?.("input,textarea,select,[contenteditable=true]")) return;
