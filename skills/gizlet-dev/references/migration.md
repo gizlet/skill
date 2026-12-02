@@ -25,6 +25,8 @@ Invocation examples
 
 Work within the repository's own structure and build logic.
 
+For browser play or independent Mac and Windows downloads, adapt the [distribution workflows](distribution.md) and verify the released player entry points.
+
 - Add or complete `README.md`, `AGENTS.md`, and `LICENSE` as the [project setup guide](project-setup.md) describes. Ask the owner before choosing a license unless they have already chosen one. Update existing files rather than replacing them.
 - Add `scripts/dev.sh` as a thin adapter over the existing build, following the [development guide](development.md), and pin the toolchain inputs the project needs.
 - Reconcile `gizlet.toml` and the generated `manifest.json` with the format specification. Keep the app ID, existing target and tier pairs, the save location, and version and tag history. Document any change that target compatibility requires.

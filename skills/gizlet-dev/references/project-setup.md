@@ -1,5 +1,7 @@
 # Start a project repository
 
+When the agreed channels include browser play or standalone desktop downloads, scaffold the [distribution workflows](distribution.md) alongside the game's build commands.
+
 Use this guide once the scope and project name are agreed and the project repository check in the skill entry point calls for a new repository. Create the repository on `main` in its own directory and make an initial commit before building features. Later work refines that baseline in focused commits.
 
 ## Initial commit

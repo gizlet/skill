@@ -1,0 +1,55 @@
+name: Package standalone desktop downloads
+on:
+  workflow_call:
+permissions: {}
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, platform: macos, ext: dmg }
+          - { os: windows-2025, platform: windows, ext: exe }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          lfs: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gizlet-packages
+          path: dist
+      - run: ./scripts/dev.sh installer "${{ matrix.platform }}"
+        shell: bash
+      - run: ./scripts/dev.sh test-installer "${{ matrix.platform }}"
+        shell: bash
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installer-${{ matrix.platform }}
+          path: dist/*.${{ matrix.ext }}
+          if-no-files-found: error
+          overwrite: true
+  collect:
+    needs: installer
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gizlet-packages
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gizlet-distribution
+          path: dist/
+          if-no-files-found: error
+          overwrite: true

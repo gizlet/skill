@@ -9,6 +9,8 @@ Match the user's language. Resolve linked files relative to this skill directory
 
 ## Choose the route
 
+- **Browser play or standalone desktop downloads** → [distribution guide](references/distribution.md). Use it when planning a new game's channels or adding them to an existing repository.
+
 - **New or undecided** → [decision tree](references/decision-tree.md). Start from what the user already said, even when that is only "develop an app". Interview the user with questions whose answers change the project, then write the goal and have the user confirm it before you build or publish anything.
 - **Design a game, write a scene, or design an app** → [design](references/design.md). Deliver only the stage requested when the user asks to discuss.
 - **Write or update `gizlet.toml` metadata** → [Store classification](references/store-listing.md#classification). Fill in `kind`, the app's `category`, and any matching `subcategories` from the official catalog.
