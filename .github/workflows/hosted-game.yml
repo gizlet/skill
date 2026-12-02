@@ -1,6 +1,6 @@
 name: Hosted game pilot
 on:
-  pull_request:
+  push:
     paths:
       - skills/gizlet-dev/assets/hosted-game/**
       - skills/gizlet-dev/assets/desktop-input/**
