@@ -48,10 +48,10 @@ for (const type of ["keydown", "keyup"]) {
   window.addEventListener(type, event => {
     if (generated.has(event)) return;
     if (event.code === "Tab") { event.stopImmediatePropagation(); return; }
-    if (event.metaKey || event.altKey || event.ctrlKey || event.isComposing) return;
+    if (!held.has(event.code) && (event.metaKey || event.altKey || event.ctrlKey || event.isComposing)) return;
     if (event.target.closest?.("input,textarea,select,[contenteditable=true]")) return;
-    if (event.target.closest?.("button") && ["Space", "Enter"].includes(event.code)) return;
-    const action = keyboard[event.code];
+    const focused = event.target.closest?.("button[data-button]");
+    const action = focused && ["Space", "Enter"].includes(event.code) ? focused.dataset.button : keyboard[event.code];
     if (!action) return;
     event.preventDefault();
     event.stopImmediatePropagation();

@@ -37,3 +37,11 @@ button[data-button].pressed, button[data-button]:active { transform: translateY(
 .mapping span { white-space: nowrap; }
 kbd { font: 700 11px/1.3 ui-monospace,monospace; }
 @media (max-width: 400px) { body { padding: 7px; } .handheld { padding-inline: 9px; } .controls { padding-inline: 1px; } .mapping { gap: 3px 9px; } }
+@media (pointer: coarse) {
+  .controls { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "pad face" "system system"; gap: 5px; }
+  .pad, .face { --size: clamp(36px, 11vw, 46px); }
+  .pad { grid-area: pad; }
+  .face { grid-area: face; justify-self: end; }
+  .system { grid-area: system; justify-content: center; gap: 16px; margin: 0; }
+  .system button, .shoulders button { min-height: 30px; }
+}
