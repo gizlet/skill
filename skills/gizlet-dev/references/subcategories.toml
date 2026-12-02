@@ -11,13 +11,13 @@ strategy = "Strategy & cards"
 sports = "Sports"
 simulation = "Simulation"
 casual = "Casual & family"
+emulator = "Emulators"
 
 [app]
-emulator = "Emulators"
 media = "Music & media"
 reading = "Reading"
 productivity = "Productivity"
-education = "Education"
+learning = "Learning"
 utility = "Utilities"
 developer = "Developer tools"
 

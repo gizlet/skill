@@ -21,12 +21,14 @@ When creating or updating Store metadata, classify the project from its README a
 
 Set `subcategories` to the distinct, relevant IDs from the matching `game`, `app`, or `service` group. Use the exact lowercase IDs and write `subcategories = []` if the main group is the only accurate classification. The [complete subcategory catalog](subcategories.toml) pairs each ID with its Explore label.
 
+For a learning app, use `category = "app"` and include `"learning"` in `subcategories`. When updating an older listing, convert its `learning` category or `education` subcategory to this form.
+
 Use `subcategories` for newly authored metadata. When updating a project that uses legacy `tags`, review the old tags alongside the app's current features, select the matching canonical IDs, then remove the deprecated field. For example, use `puzzle` for a puzzle game previously tagged `logic`.
 
 ```toml
 kind = "app"
-category = "app"
-subcategories = ["emulator", "utility"]
+category = "game"
+subcategories = ["emulator"]
 ```
 
 ## Required for every app
