@@ -1,6 +1,11 @@
 name: Package standalone desktop downloads
 on:
   workflow_call:
+    inputs:
+      revision:
+        description: Commit whose game packages were built.
+        type: string
+        required: false
 permissions: {}
 jobs:
   installer:
@@ -16,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
           lfs: true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
