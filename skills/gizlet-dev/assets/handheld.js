@@ -84,8 +84,14 @@ function clear() {
 for (const type of ["keydown", "keyup"]) {
   window.addEventListener(type, event => {
     if (generated.has(event)) return;
+    if (type === "keyup" && held.has(event.code)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      release(event.code);
+      return;
+    }
     if (event.code === "Tab") { event.stopImmediatePropagation(); return; }
-    if (!held.has(event.code) && (event.metaKey || event.altKey || event.ctrlKey || event.isComposing)) return;
+    if (event.metaKey || event.altKey || event.ctrlKey || event.isComposing) return;
     if (event.target.closest?.("#key-labels")) {
       if (keyboard[event.code]) event.stopImmediatePropagation();
       return;
