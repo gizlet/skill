@@ -5,6 +5,9 @@
 <title>GAME_TITLE · Gizlet</title>
 <link rel="stylesheet" href="./handheld.css">
 <main class="handheld">
+  <section class="bezel" aria-label="Game screen">
+    <div class="screen"><canvas id="canvas" width="1024" height="576" tabindex="0" aria-label="GAME_TITLE"></canvas><p id="status" role="status">Loading…</p></div>
+  </section>
   <div class="grip left" role="group" aria-label="Left game controls">
     <button class="shoulder" data-button="l">L</button>
     <div class="pad">
@@ -13,10 +16,6 @@
     </div>
     <button class="system" data-button="select">SELECT</button>
   </div>
-  <section class="bezel" aria-label="Game screen">
-    <div class="screen"><canvas id="canvas" width="1024" height="576" tabindex="0" aria-label="GAME_TITLE"></canvas><p id="status" role="status">Loading…</p></div>
-    <button id="key-labels" type="button" aria-pressed="false"><span aria-hidden="true">⌨</span> <span id="key-labels-title">Key labels</span></button>
-  </section>
   <div class="grip right" role="group" aria-label="Right game controls">
     <button class="shoulder" data-button="r">R</button>
     <div class="face">
@@ -24,6 +23,7 @@
     </div>
     <button class="system" data-button="start">START</button>
   </div>
+  <button id="key-labels" type="button" aria-pressed="false"><span aria-hidden="true">⌨</span> <span id="key-labels-title">Key labels</span></button>
 </main>
 <script type="module" src="./handheld.js"></script>
 <script src="./player.js"></script>
