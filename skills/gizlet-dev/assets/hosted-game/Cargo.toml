@@ -1,0 +1,18 @@
+[package]
+name = "gizlet-game-host"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+raylib-sys = "6"
+serde_json = "1"
+wasmtime = { version = "51", default-features = false, features = ["std", "runtime", "cranelift"] }
+
+[[bin]]
+name = "gizlet-game-host"
+path = "src/main.rs"
+test = false
+
+[dev-dependencies]
+wat = "1"

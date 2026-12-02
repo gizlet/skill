@@ -1,5 +1,7 @@
 # Desktop keyboard and controller mapping
 
+The [hosted game pilot](../assets/hosted-game/) exercises a desktop host that owns the window and sends only logical controls into an import-free WebAssembly game. Use it to evaluate enforced input isolation. The instructions below describe the released native package format.
+
 Read when an app ships Windows or macOS packages, when it reads the keyboard or a controller on the desktop, or when changing the controller settings of a Gizlet Launcher.
 
 Gizlet for macOS and Gizlet for Windows let each profile choose which keys and controller buttons act as each Gizlet button, and test them, under **Settings → Controllers**. A Launcher passes that choice to the apps it starts in `GIZLET_INPUT_CONFIG`. An app that follows this guide reads its keyboard and controllers through the mapping, so one change in the Launcher applies to every such app. The app still decides what each Gizlet button does, such as A to jump in a game and to choose in a menu.
