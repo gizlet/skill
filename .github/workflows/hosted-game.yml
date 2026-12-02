@@ -1,0 +1,39 @@
+name: Hosted game pilot
+on:
+  push:
+    paths:
+      - skills/gizlet-dev/assets/hosted-game/**
+      - skills/gizlet-dev/assets/desktop-input/**
+      - .github/workflows/hosted-game.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            binary: gizlet-game-host
+          - os: windows-2025
+            binary: gizlet-game-host.exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: skills/gizlet-dev/assets/hosted-game
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV 'LIBCLANG_PATH=C:\Program Files\LLVM\bin'
+      - run: cargo test --locked --lib
+      - run: cargo run --locked --example check-input
+      - run: cargo build --locked --release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: hosted-input-${{ matrix.os }}
+          path: skills/gizlet-dev/assets/hosted-game/target/release/${{ matrix.binary }}
+          if-no-files-found: error
