@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 raylib-sys = "6"
 serde_json = "1"
-wasmtime = { version = "51", default-features = false, features = ["std", "runtime", "cranelift"] }
+wasmtime = { version = "51", default-features = false, features = ["std", "runtime", "cranelift", "pulley"] }
 
 [[bin]]
 name = "gizlet-game-host"

@@ -27,6 +27,8 @@ impl Game {
     pub fn load(bytes: &[u8]) -> wasmtime::Result<Self> {
         wasmtime::ensure!(bytes.len() <= MAX_MODULE_BYTES, "game exceeds 4 MiB");
         let mut config = Config::new();
+        #[cfg(target_os = "macos")]
+        config.target("pulley64")?;
         config.consume_fuel(true).wasm_multi_memory(false);
         let engine = Engine::new(&config)?;
         let module = Module::from_binary(&engine, bytes)?;
