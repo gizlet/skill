@@ -27,15 +27,24 @@ function publishViewport() {
   window.gizletViewport = viewport;
   window.dispatchEvent(new CustomEvent("gizlet:resize", { detail: viewport }));
 }
+function fitConsole() {
+  const body = document.body;
+  const style = getComputedStyle(body);
+  const width = body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const height = body.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  const scale = Math.min(width / shell.offsetWidth, height / shell.offsetHeight);
+  shell.style.setProperty("--console-scale", String(scale));
+  publishViewport();
+}
 function watchScale() {
   matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener("change", () => {
     publishViewport();
     watchScale();
   }, { once: true });
 }
-new ResizeObserver(publishViewport).observe(screen);
-window.addEventListener("resize", publishViewport);
-publishViewport();
+new ResizeObserver(fitConsole).observe(document.body);
+window.addEventListener("resize", fitConsole);
+fitConsole();
 watchScale();
 const bindings = {
   up: ["ArrowUp", "ArrowUp", 38], down: ["ArrowDown", "ArrowDown", 40],
