@@ -4,7 +4,7 @@ Check the [OS runtime](https://github.com/gizlet/os/blob/main/runtime/README.md)
 
 | Project | Starting stack | Evidence to use |
 | --- | --- | --- |
-| 2D game, lightweight 3D game, or controller-first UI on R36S | Rust + raylib | [Overeaten](https://github.com/gizlet/overeaten) for 2D, evdev, build, and release. [The Little Prince](https://github.com/gizlet/little-prince) for 3D and quality settings. |
+| 2D game, lightweight 3D game, or controller-first UI on R36S | Rust + raylib | [Overeaten](https://github.com/gizlet/overeaten) for 2D, evdev, build, and release. [The Little Prince](https://github.com/li3g/little-prince) for 3D and quality settings. |
 | Controller-first app, media player, or an existing Flutter app on R36S | Flutter + [`flutter_gizlet`](https://github.com/gizlet/flutter_gizlet) | [Gizlet Live](https://github.com/gizlet/live/tree/311888a5700a5481663f8777f9c729a032a04a8e) for focus navigation, gamepad input, bundled fonts, audio and video playback, CI, and release. |
 | Desktop UI with Go | [MyGo](https://github.com/egoist/mygo) if it fits the requirements | Its native desktop dependencies need validation on the chosen Linux target. Prove full-screen rendering, controller input, audio when relevant, and return to Launcher before using it for an R36S release. |
 | Music, Feishu, or another handheld companion | A controller-first frontend with a supported local or network data adapter | Use a validated R36S path, Rust + raylib or Flutter, unless the project has a working alternative. Try a local playback or read-only API flow before promising an integration. |
