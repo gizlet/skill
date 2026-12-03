@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-用编程 agent 通过命令行准备 Gizlet OS 系统卡、安装 Gizlet 桌面版，或制作原创掌机游戏和应用并发布到 Gizlet 商店。
+用编程 agent 安装 Gizlet 桌面程序，在程序里制作或更新 Gizlet OS 系统卡，或制作原创掌机游戏和应用并发布到 Gizlet 商店。
 
 可以直接给 agent 发下面这样的请求。
 
@@ -18,7 +18,7 @@
 >
 > 请根据 https://github.com/gizlet/skill 在这台电脑上安装 Gizlet 桌面版。
 
-能访问 GitHub 或使用 Git 的 agent 可以直接读取相关 Skill 并按指南操作。[开发 Skill](skills/gizlet-dev/SKILL.md) · [命令行刷机 Skill](skills/gizlet-flash/SKILL.md) · [桌面版安装 Skill](skills/gizlet-desktop/SKILL.md)
+能访问 GitHub 或使用 Git 的 agent 可以直接读取相关 Skill 并按指南操作。[开发 Skill](skills/gizlet-dev/SKILL.md) · [系统卡设置 Skill](skills/gizlet-flash/SKILL.md) · [桌面版安装 Skill](skills/gizlet-desktop/SKILL.md)
 
 如果经常使用，可以通过较新版本的 GitHub CLI 将三个 Skill 安装到 Codex。
 
@@ -37,7 +37,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | 在 Windows 和 macOS 上读取键盘和手柄，并遵循 Launcher 的按键设置 | [桌面输入指南](skills/gizlet-dev/references/desktop-input.md) |
 | 定位卡顿，优化掉帧或响应慢的操作 | [性能优化指南](skills/gizlet-dev/references/performance.md) |
 | 检查现有仓库、修复不符合规范的部分、升级并发布 | [检查与修复指南](skills/gizlet-dev/references/migration.md)、[发布指南](skills/gizlet-dev/references/release.md) |
-| 识别 TF 卡、通过命令行安装或更新 Gizlet OS，并验证能否开机 | [刷机 Skill](skills/gizlet-flash/SKILL.md) |
+| 识别 TF 卡，在桌面程序里安装或更新 Gizlet OS，并验证能否开机 | [刷机 Skill](skills/gizlet-flash/SKILL.md) |
 | 安装 macOS 或 Windows 版 Gizlet Launcher | [桌面版安装 Skill](skills/gizlet-desktop/SKILL.md) |
 
 在已有 Gizlet 项目的仓库里继续开发时，agent 会复用该仓库。如果从普通目录或其他仓库开始新项目，agent 会引导你创建独立的本地 Git 仓库。首次提交包含可运行的项目骨架，以及 `README.md`、`AGENTS.md`、`gizlet.toml` 和你选择的许可证，之后的改动分步提交。需要发布时，agent 会确认 GitHub 仓库归属、名称和可见性，再创建 GitHub 仓库。如果你需要注册或登录 GitHub，agent 会引导你在浏览器里完成。GitHub Actions 使用自己的身份发布到商店。掌机试玩需要实体设备。
