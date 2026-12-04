@@ -340,11 +340,22 @@ def check_platforms(spec):
 
 
 def check_desktop_input(root, spec):
+    """Apps read their controls through gizlet/device-input (references/desktop-input.md)."""
+    if spec.get("kind", "app") != "app":
+        return
+    copies = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "--", "*input_config.rs").stdout.split()
+    for copy in copies:
+        report("warn", "input", f"{copy} is a copy of the old desktop input code; depend on gizlet-device-input (or rayui 0.3 or later) instead.", DESKTOP_INPUT)
+    cargo = root / "Cargo.toml"
+    if cargo.is_file():
+        text = cargo.read_text(encoding="utf-8", errors="replace")
+        rayui = re.search(r'rayui\s*=\s*\{[^}]*tag\s*=\s*"v0\.(\d+)', text)
+        if "gizlet-device-input" not in text and not (rayui and int(rayui.group(1)) >= 3):
+            report("warn", "input", "The app does not read its controls through gizlet-device-input (or rayui 0.3 or later), so the player's key and controller settings do not reach it.", DESKTOP_INPUT)
+        return
     packages = spec.get("packages")
     targets = {package.get("target") for package in packages if isinstance(package, dict)} if isinstance(packages, list) else set()
-    if spec.get("kind", "app") != "app" or not targets & DESKTOP_TARGETS.keys():
-        return
-    if git(root, "grep", "--untracked", "-q", "GIZLET_INPUT_CONFIG", "--", ".").returncode != 0:
+    if targets & DESKTOP_TARGETS.keys() and git(root, "grep", "--untracked", "-q", "GIZLET_INPUT_CONFIG", "--", ".").returncode != 0:
         report("warn", "input", "The app ships desktop packages but never reads GIZLET_INPUT_CONFIG, so the Launchers' key and controller settings do not reach it.", DESKTOP_INPUT)
 
 

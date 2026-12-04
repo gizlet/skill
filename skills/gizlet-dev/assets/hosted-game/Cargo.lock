@@ -493,9 +493,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gizlet-device-input"
+version = "1.2.0"
+source = "git+https://github.com/gizlet/device-input?tag=v1.2.0#93d588f6332d7ceb3f104428d4a5dbe43eb94a62"
+dependencies = [
+ "raylib-sys",
+ "serde_json",
+]
+
+[[package]]
 name = "gizlet-game-host"
 version = "0.1.0"
 dependencies = [
+ "gizlet-device-input",
  "raylib-sys",
  "serde_json",
  "wasmtime",

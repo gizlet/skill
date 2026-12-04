@@ -2,15 +2,30 @@
 
 For new games, agree on the player entry points when choosing the stack. For an existing project, keep its game, save format, and CI checks. Offer browser play for games that can run on the web, and standalone installers when players want to play without installing a Launcher. Desktop `.gzl` packages serve the Launchers separately.
 
-## Play on Pages
+## Play in the gizlet.io player
 
-Implement `./scripts/dev.sh web` to build the game into `dist/web/index.html`. Include its assets and licenses, resolve paths relative to the project site, and yield each frame to the browser. Support keyboard and touch for the main flow. For a native game, share its rules and assets with the browser target. `./scripts/dev.sh test-web` should serve the output under a repository subpath and exercise a playable round in a browser.
+Implement `./scripts/dev.sh web` to build the game into `dist/web/index.html`. Include its assets and licenses, resolve paths relative to the page, and yield each frame to the browser. For a native game, share its rules and assets with the browser target.
 
-Copy [pages.yml](../assets/pages.yml) into `.github/workflows/`, adding the game's pinned build and browser prerequisites before the commands. Once publication is authorized, select **Settings → Pages → Source → GitHub Actions**. For a public GitHub project site set `web_play = true` in the release's `gizlet.toml`. The Store's **Play online** button opens the Pages game in a separate window. Verify that opening the cartridge only shows its details and that closing the player returns to them.
+Pack `dist/web` as a web package, with the same packing script and `manifest.json` as the others, and list it in `gizlet.toml`:
 
-For a canvas game, adapt the [handheld shell](../assets/handheld.html), [styles](../assets/handheld.css) and [input adapter](../assets/handheld.js) to the game's title, scripts and actual bindings. The Store requests a 560×700 portrait player window to fit the case. At that size, the landscape display above the controls measures 512×288 CSS pixels (1024×576 framebuffer pixels at 2× density). On resize, center and uniformly scale the whole case over the black gradient. The keyboard-mapping switch shows each key on its own button.
+```toml
+[[packages]]
+target = "wasm32-unknown-emscripten"
+tier = "full"
+entry = "index.html"
+```
 
-Fill the display with the game canvas. Read `window.gizletViewport` at startup and respond to `gizlet:resize` for the display's CSS dimensions, aspect ratio, device pixel ratio and framebuffer dimensions. Let the game lay out the picture for that framebuffer. Check a keyboard round, touch input and both wide and tall windows on the deployed site.
+Add the [Store CI](../assets/store-ci.yml)'s `package-web` job. When a release has a web package, the Store's **Play online** opens the gizlet.io player, `gizlet.io/play/github.com/<owner>/<repo>`: a handheld case around the game, which runs from `gameplay.gizlet.io` in a sandboxed frame. The player keeps the focus and reads the keyboard, controllers and its on-screen buttons with the player's mapping. Inside it the game has:
+
+- **No storage of its own.** The frame has no cookies, `localStorage` or IndexedDB. Keep saves through gizlet-input's `guest().storage`, after `guest().ready` resolves; on a page of its own the same calls use `localStorage`.
+- **No focus.** Read the controls only through gizlet-input ([keyboard and controller input](desktop-input.md)), never with key events, and pause in the background on `guest().active()`, not on the frame's own focus.
+- **Only its own files.** The page may load its package's files, `data:` and `blob:` URLs, and gizlet-input from `/sdk/input/1.js` on the same host. Nothing from elsewhere.
+
+Start from the [handheld shell](../assets/handheld.html), its [styles](../assets/handheld.css) and [script](../assets/handheld.js). The page imports gizlet-input as `gizlet-input`, waits for `ready` and then loads `game.js`. Inside the player it shows only the screen (`html.hosted`). On a page of its own it shows its own case: the Store requests a 560×700 portrait window for it, where the landscape display above the controls measures 512×288 CSS pixels (1024×576 framebuffer pixels at 2× density), and the key labels come from the mapping. Fill the display with the game canvas, read `window.gizletViewport` at startup and respond to `gizlet:resize`.
+
+`./scripts/dev.sh test-web` should serve `dist/web` with gizlet-input at `/sdk/input/` and play a round in a browser twice: on the page of its own, and in a frame sandboxed without `allow-same-origin`, on another origin, under the gameplay host's CSP, with a host page that reads the keys through `connectFrame` and keeps the saves. Overeaten's `web/playtest.mjs` and `web/playtest-hosted.mjs` do both.
+
+A game may also publish the page on GitHub Pages with [pages.yml](../assets/pages.yml). Pages has no `/sdk/`, so build it with the import map pointing at `https://gizlet.io/sdk/input/1.js`. A release without a web package can still set `web_play = true` to make **Play online** open the Pages game.
 
 When adapting an already published game into a reference fork, keep one discoverable cartridge. Publish the player from the original repository and use `publish = false` on the example fork when it also needs release packages. This keeps the original game's installs, votes and links together.
 
@@ -40,4 +55,4 @@ Implement `./scripts/dev.sh installer macos|windows` to build from that run's `d
 
 For comment-triggered PR builds, pass the authorized PR head as `downloads.with.revision` so the packaging scripts match the packages. A hosted Mac runner can lack the OpenGL context a native game needs. On those runners, exercise the installed executable with its packaged assets and a deterministic gameplay replay. On a Mac with a display, verify the downloaded release renders a game scene. On Windows, software OpenGL can exercise the graphical path on a hosted runner.
 
-[Overeaten](https://github.com/idy/overeaten) implements these commands for a Rust and raylib game. Its browser playtest drives the menus and runs a replay in the actual WebAssembly build.
+[Overeaten](https://github.com/gizlet/overeaten) implements these commands for a Rust and raylib game, with a web package. Its browser playtests drive the menus and run a replay in the actual WebAssembly build, on its own page and inside a sandboxed player frame.

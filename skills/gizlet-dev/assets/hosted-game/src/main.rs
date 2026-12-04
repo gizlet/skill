@@ -1,9 +1,5 @@
-#[allow(dead_code)]
-#[path = "../../desktop-input/input_config.rs"]
-mod input_config;
-
 use gizlet_game_host::{Game, HEIGHT, MAX_MODULE_BYTES, WIDTH};
-use input_config::{InputConfig, Mapped, read_raylib};
+use gizlet_device_input::{InputConfig, Mapped, raylib::read_raylib};
 use raylib_sys as graphics;
 use std::io::Read;
 
