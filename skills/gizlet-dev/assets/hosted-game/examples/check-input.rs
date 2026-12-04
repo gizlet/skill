@@ -1,9 +1,5 @@
-#[allow(dead_code)]
-#[path = "../../desktop-input/input_config.rs"]
-mod input_config;
-
 use gizlet_game_host::Game;
-use input_config::{InputConfig, Pad, Raw, key_index, position_index};
+use gizlet_device_input::{InputConfig, Pad, Raw, key_index, position_index};
 
 fn main() -> wasmtime::Result<()> {
     let module = wat::parse_str(
