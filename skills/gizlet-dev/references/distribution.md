@@ -15,7 +15,7 @@ tier = "full"
 entry = "index.html"
 ```
 
-Add the [Store CI](../assets/store-ci.yml)'s `package-web` job. When a release has a web package, the Store's **Play online** opens the gizlet.io player, `gizlet.io/play/github.com/<owner>/<repo>`: a handheld case around the game, which runs from `gameplay.gizlet.io` in a sandboxed frame. The player keeps the focus and reads the keyboard, controllers and its on-screen buttons with the player's mapping. Inside it the game has:
+Add the [Store CI](../assets/store-ci.yml)'s `package-web` job. When a release has a web package, the Store's **Play online** opens the gizlet.io player, `gizlet.io/play/github.com/<owner>/<repo>`: a handheld case around the game, which runs in a sandboxed frame from the same host, under `/play/github.com/<owner>/<repo>/<tag>/`. Refer to the package's own files with relative paths; the one root path a page uses is `/sdk/input/1.js`. The player keeps the focus and reads the keyboard, controllers and its on-screen buttons with the player's mapping. Inside it the game has:
 
 - **No storage of its own.** The frame has no cookies, `localStorage` or IndexedDB. Keep saves through gizlet-input's `guest().storage`, after `guest().ready` resolves; on a page of its own the same calls use `localStorage`.
 - **No focus.** Read the controls only through gizlet-input ([keyboard and controller input](desktop-input.md)), never with key events, and pause in the background on `guest().active()`, not on the frame's own focus.
@@ -23,7 +23,7 @@ Add the [Store CI](../assets/store-ci.yml)'s `package-web` job. When a release h
 
 Start from the [handheld shell](../assets/handheld.html), its [styles](../assets/handheld.css) and [script](../assets/handheld.js). The page imports gizlet-input as `gizlet-input`, waits for `ready` and then loads `game.js`. Inside the player it shows only the screen (`html.hosted`). On a page of its own it shows its own case: the Store requests a 560×700 portrait window for it, where the landscape display above the controls measures 512×288 CSS pixels (1024×576 framebuffer pixels at 2× density), and the key labels come from the mapping. Fill the display with the game canvas, read `window.gizletViewport` at startup and respond to `gizlet:resize`.
 
-`./scripts/dev.sh test-web` should serve `dist/web` with gizlet-input at `/sdk/input/` and play a round in a browser twice: on the page of its own, and in a frame sandboxed without `allow-same-origin`, on another origin, under the gameplay host's CSP, with a host page that reads the keys through `connectFrame` and keeps the saves. Overeaten's `web/playtest.mjs` and `web/playtest-hosted.mjs` do both.
+`./scripts/dev.sh test-web` should serve `dist/web` with gizlet-input at `/sdk/input/` and play a round in a browser twice: on the page of its own, and in a frame sandboxed without `allow-same-origin`, under a path prefix and the player's CSP `sandbox`, with a host page that reads the keys through `connectFrame` and keeps the saves. Overeaten's `web/playtest.mjs` and `web/playtest-hosted.mjs` do both.
 
 A game may also publish the page on GitHub Pages with [pages.yml](../assets/pages.yml). Pages has no `/sdk/`, so build it with the import map pointing at `https://gizlet.io/sdk/input/1.js`. A release without a web package can still set `web_play = true` to make **Play online** open the Pages game.
 
