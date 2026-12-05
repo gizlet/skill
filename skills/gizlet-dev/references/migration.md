@@ -19,7 +19,7 @@ Invocation examples
    - The app meets the [device rules](development.md#playable-or-usable-on-device): the 640×480 screen, controller and keyboard paths, `GIZLET_SWAP_AB`, `GIZLET_LANG`, and state under `GIZLET_SAVE_DIR`.
    - An app with Windows or macOS packages reads the keyboard and controllers through [gizlet-device-input](desktop-input.md), with no key table or copied input code of its own, and the README's control table naming the default keys.
    - Copied code keeps its license notices, and redistributed assets and runtime components are recorded with their licenses.
-   - Pull requests build and test the package. A changed version on `main` publishes once through the shared Store release workflow, and a matching `v<version>` tag can retry. The Store's latest release is `ready`, and any warnings are explained.
+   - Pull requests build and test the package. Every push to `main` publishes one development release through the shared `store-channels.yml`, and a `v<version>` tag on `main` publishes the stable release, as the [release guide](release.md#release-channels) describes. The Store's latest release in each channel is `ready`, and any warnings are explained.
 4. Report the findings grouped into fixes you will make, decisions for the owner such as the license, and checks that need CI, a release, or a handheld.
 
 ## Fix
@@ -33,11 +33,44 @@ For browser play or independent Mac and Windows downloads, adapt the [distributi
 - Reconcile `gizlet.toml` and the generated `manifest.json` with the format specification. Keep the app ID, existing target and tier pairs, the save location, and version and tag history. Document any change that target compatibility requires.
 - Add the missing Windows and macOS packages, their `scripts/dev.sh package TARGET` builds, and their CI jobs as the [platform guide](desktop-packages.md) describes. When the app cannot run on a platform, state why in the README instead. Build and run each desktop package you can on the current host.
 - Replace an app's own key and gamepad tables, and any copy of `input_config.rs`, with [gizlet-device-input](desktop-input.md) (for a rayui app, rayui 0.3 or later), listing any change of key in the README and the pull request. Run the checks in [Checking an app](desktop-input.md#checking-an-app).
-- Keep an existing release workflow that meets the CI rules, including its pull-request check commands and required check names. Otherwise update it or adapt the [Store CI template](../assets/store-ci.yml) into `.github/workflows/store-ci.yml`, keeping one publishing path. Coordinate a check-name change with a repository administrator. Have CI run the `scripts/dev.sh` commands so CI and local runs share them.
+- Keep an existing release workflow that meets the CI rules, including its pull-request check commands and required check names. Otherwise update it or adapt the [Store CI template](../assets/store-ci.yml) into `.github/workflows/store-ci.yml`, keeping one publishing path. A repository that still publishes through `store-release.yml` or its own Releases moves to release channels in the same pull request, following [Move to release channels](#move-to-release-channels). Coordinate a check-name change with a repository administrator. Have CI run the `scripts/dev.sh` commands so CI and local runs share them.
 - Complete the Store listing as the [Store listing guide](store-listing.md) describes. Re-export an icon that the check reports as pre-rounded or padded from its source, for example by removing the corner radius of an SVG's background rectangle. Make a missing cover and screenshots from the running app or the project's own art.
 - Report gaps that need real evidence or the user's art, such as handheld captures or device checks, instead of filling them with placeholders.
 
-Run the project check again until it reports no errors. Then run the `scripts/dev.sh` commands the host supports and compare CI's build inputs with the tested versions. Deliver the change through the repository's normal process, such as a pull request with its required checks. The Store reads `gizlet.toml` at the release tag, so metadata fixes reach the Store with the next release. Change the version only for an agreed release. When publication is in scope, follow the [release guide](release.md) through the Store check.
+Run the project check again until it reports no errors. Then run the `scripts/dev.sh` commands the host supports and compare CI's build inputs with the tested versions. Deliver the change through the repository's normal process, such as a pull request with its required checks. The Store reads `gizlet.toml` at the release tag, so metadata fixes reach the dev channel with the next merge and the stable channel with the next stable release. Change the version only for an agreed release or when moving to release channels. When publication is in scope, follow the [release guide](release.md) through the Store check.
+
+## Move to release channels
+
+A repository is on release channels when one workflow builds its packages and calls `gizlet/.github/.github/workflows/store-channels.yml@latest`, and nothing else creates its tags or Releases. Repositories that call `store-release.yml`, publish when `version` changes, or create Releases themselves move in one pull request:
+
+1. **One publishing path.** Find every workflow that calls `gizlet/.github/.github/workflows/store-release.yml`, or creates tags or Releases itself (`gh release create`, `git push` of a tag, `softprops/action-gh-release`, the releases API). The publishing workflow is the one that builds the packages on a push to `main`: the template's `store-ci.yml`, a comment-gated `ci.yml`, or a separate release workflow. When another workflow already builds the same packages on a push to `main`, as a gated `ci.yml` usually does, move the release job into it and delete the separate release workflow, so `main` builds once. Delete steps and jobs that create tags or Releases outside `store-channels.yml`.
+2. **Triggers.** The publishing workflow runs on `push` to `main` and on tags `v*`, and on `workflow_dispatch`. Remove `paths` and `paths-ignore` from `push`, and remove conditions that build or publish only when `version` changed. A workflow with a `pull_request` trigger keeps it; a gated workflow keeps its `issue_comment` trigger and dispatch inputs.
+3. **Concurrency.** Add the template's workflow-level `concurrency`, so a newer push cancels the whole older run on the same ref. In a gated workflow, comment runs and pull-request dispatches report `github.ref` as `main`, so give each of them its own group, or every pull-request comment would cancel the release in progress on `main`:
+
+   ```yaml
+   concurrency:
+     group: store-ci-${{ (github.event_name == 'issue_comment' || inputs.pull_request_number != '') && github.run_id || github.ref }}
+     cancel-in-progress: true
+   ```
+
+   Keep the gated jobs' own per-pull-request `concurrency`.
+4. **Version action.** In every job that builds packages or installers, including jobs in local reusable workflows such as `package.yml` and `desktop-downloads.yml`, add `- uses: gizlet/.github/.github/actions/version@latest` right after the checkout of the repository and before any step that runs `scripts/dev.sh` or reads `gizlet.toml`. Give it an `id` where later steps use its outputs.
+5. **Release job.** Call `gizlet/.github/.github/workflows/store-channels.yml@latest` with the same `with:` inputs as before (`artifact-name`, `desktop-installers`) and the permissions `contents: write` and `id-token: write`. It runs for pushes, and for dispatches on a tag or on `main`, never for pull-request builds. A gated workflow keeps its result checks and leaves out pull-request dispatches:
+
+   ```yaml
+       if: >-
+         !cancelled() && needs.packages.result == 'success' && (
+           github.event_name == 'push'
+           || (github.event_name == 'workflow_dispatch' && inputs.pull_request_number == ''
+               && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')))
+   ```
+
+6. **Version.** Raise the last number of `version` in `gizlet.toml` by one, for example `0.2.6` to `0.2.7` or `1.20.4.5` to `1.20.4.6`, and drop any `-` or `+` suffix, so the first development releases sort above the last stable release. Do not tag it: the owner tags `v<version>` for the next stable release.
+7. **Version readers.** A step in the publishing workflow that reads `version` from `gizlet.toml` to name a tag, a Release or a file uses the outputs instead: `steps.<id>.outputs.version`, `tag` or `channel` of the version action in the same job, or `needs.release.outputs.tag` (also `version` and `channel`) after the release job, which are empty when nothing was released. Another workflow that looks up a published release, such as a manual check of downloads, takes the tag as an input or uses the latest release, `gh release view --json tagName --jq .tagName`.
+8. **Repository-specific parts.** Keep the artifact name, standalone desktop installers (both channels' Releases carry them), and any other jobs. A job that attaches source archives or notices to the Release runs after it instead of creating a draft first: `needs: [release]`, `if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.tag != '' }}`, uploading with `gh release upload "$TAG" FILES --clobber` where `TAG` is `needs.release.outputs.tag`.
+9. **Documentation.** Replace any README or `AGENTS.md` text saying that changing `version` publishes with the rule from the [AGENTS.md template](../assets/agents-template.md).
+
+Run numbers count per workflow file, so a moved or renamed publishing workflow starts its numbers again; the version raise in the same pull request keeps development versions increasing. Check the result with the [project check](../scripts/check-project.py), which reports a remaining `store-release.yml` call, a missing version action, `paths` filters and a suffixed `version`, then [test the changed workflow](#test-a-changed-workflow-before-merging): branch runs publish nothing, and their packages are named `<id>-<version>-dev.<run number>-<target>-<tier>.gzl`. After the merge, confirm that the first development release is `ready` with `?channel=dev` and that the stable channel still installs the last stable release.
 
 ## Test a changed workflow before merging
 

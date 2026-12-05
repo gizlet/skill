@@ -29,11 +29,14 @@ DESKTOP = "references/desktop-packages.md"
 DESKTOP_INPUT = "references/desktop-input.md"
 MIGRATION = "references/migration.md"
 RELEASE = "references/release.md"
+CHANNELS = f"{RELEASE}#release-channels"
+MOVE = f"{MIGRATION}#move-to-release-channels"
 ASSETS = "references/cc0-assets.md"
 SPEC = "https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md"
 
 ID = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
 VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}")
+PLAIN_VERSION = re.compile(r"[0-9][0-9A-Za-z.]{0,47}")
 TARGET = re.compile(r"[a-z0-9_]+(-[a-z0-9_.]+){2,3}")
 BUTTONS = ("dpad", "a", "b", "x", "y", "l", "r", "start", "select")
 TIERS = ("lite", "full")
@@ -48,6 +51,10 @@ LICENSES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")
 LOCKFILES = {"Cargo.toml": "Cargo.lock", "pubspec.yaml": "pubspec.lock"}
 COMMANDS = ("run", "build", "test", "package")
 STORE_RELEASE = "gizlet/.github/.github/workflows/store-release.yml@"
+STORE_CHANNELS = "gizlet/.github/.github/workflows/store-channels.yml@"
+VERSION_ACTION = "gizlet/.github/.github/actions/version@"
+PACKAGING = re.compile(r"dev\.sh[\"']?\s+(package|installer)\b|flutter_gizlet\s+build")
+LOCAL_WORKFLOW = re.compile(r"uses:\s*\./(\.github/workflows/[^\s@#]+\.ya?ml)")
 PULL_REQUESTS = re.compile(r"\b(pull_request|issue_comment)\b")
 JPEG_FRAMES = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 
@@ -390,8 +397,13 @@ def check_manifest(root):
     name = spec.get("name")
     if not (isinstance(name, str) and 0 < len(name) <= 80):
         report("error", "name", "gizlet.toml needs a name of at most 80 characters.", SPEC)
-    if not (isinstance(spec.get("version"), str) and VERSION.fullmatch(spec["version"])):
+    version = spec.get("version")
+    if not (isinstance(version, str) and VERSION.fullmatch(version)):
         report("error", "version", "gizlet.toml needs a version that starts with a digit, such as 0.1.0.", SPEC)
+    elif "-" in version or "+" in version:
+        report("error", "version", f"version {version} has a suffix; keep it plain, such as 0.1.0. CI adds -dev.N to development releases.", CHANNELS)
+    elif not PLAIN_VERSION.fullmatch(version):
+        report("error", "version", f"version {version} must be digits, letters and dots of at most 48 characters.", CHANNELS)
     check_packages(spec.get("packages"), spec.get("kind", "app") == "service")
     check_platforms(spec)
     check_desktop_input(root, spec)
@@ -429,27 +441,69 @@ def check_commands(root):
             report("error", "lockfile", f"{manifest} needs a committed {lockfile}.", DEVELOPMENT)
 
 
+def top_level(text, key):
+    """The lines of a top-level YAML block such as `on:`, without the key line."""
+    match = re.search(rf"^{key}:[^\n]*\n((?:(?:[ \t]+[^\n]*|[ \t]*)\n?)*)", text, re.M)
+    return match.group(1) if match else ""
+
+
+def jobs(text):
+    """Maps each job id under `jobs:` to its text."""
+    body = top_level(text, "jobs")
+    parts = re.split(r"^  ([A-Za-z0-9_-]+):[ \t]*(?:#.*)?$", body, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def push_filters(text):
+    trigger = top_level(text, "on") or top_level(text, '"on"') or top_level(text, "'on'")
+    push = re.search(r"^([ \t]+)push:[^\n]*\n((?:\1[ \t]+[^\n]*\n?|[ \t]*\n)*)", trigger, re.M)
+    return bool(push and re.search(r"^\s+paths(-ignore)?:", push.group(2), re.M))
+
+
 def check_ci(top):
     workflows = sorted((top / ".github" / "workflows").glob("*.y*ml"))
     texts = {workflow: workflow.read_text(encoding="utf-8") for workflow in workflows}
     if not any(PULL_REQUESTS.search(text) and "dev.sh package" in text for text in texts.values()):
         report("warn", "ci", "No workflow packages pull requests with ./scripts/dev.sh package.", MIGRATION)
-    publishing = [workflow for workflow, text in texts.items() if STORE_RELEASE in text]
+    for workflow, text in texts.items():
+        if STORE_RELEASE in text:
+            report("error", "ci", f"{workflow.relative_to(top).as_posix()} publishes through store-release.yml; move it to release channels.", MOVE)
+    publishing = [workflow for workflow, text in texts.items() if STORE_CHANNELS in text]
     if not publishing:
-        report("error", "ci", "No workflow publishes through gizlet/.github's store-release.yml.", RELEASE)
+        report("error", "ci", "No workflow publishes through gizlet/.github's store-channels.yml.", RELEASE)
         return
     if len(publishing) > 1:
         names = ", ".join(workflow.name for workflow in publishing)
         report("error", "ci", f"More than one workflow publishes to the Store: {names}.", MIGRATION)
+    building = list(publishing)
+    for workflow in publishing:
+        for path in LOCAL_WORKFLOW.findall(texts[workflow]):
+            called = top / path
+            if called in texts and called not in building:
+                building.append(called)
     for workflow in publishing:
         text = texts[workflow]
         name = workflow.relative_to(top).as_posix()
         if "id-token: write" not in text:
             report("error", "ci", f"{name} does not grant id-token: write for the Store release.", RELEASE)
-        if STORE_RELEASE + "latest" not in text:
-            report("warn", "ci", f"{name} pins store-release.yml instead of using @latest.", RELEASE)
+        if STORE_CHANNELS + "latest" not in text:
+            report("warn", "ci", f"{name} pins store-channels.yml instead of using @latest.", RELEASE)
         if "dev.sh" not in text:
             report("warn", "ci", f"{name} does not build through scripts/dev.sh.", MIGRATION)
+        if push_filters(text):
+            report("error", "ci", f"{name} sets paths or paths-ignore on push; every push to main publishes a development release.", MOVE)
+        concurrency = top_level(text, "concurrency")
+        if not re.search(r"cancel-in-progress:\s*true", concurrency):
+            report("warn", "ci", f"{name} has no workflow-level concurrency with cancel-in-progress: true, so an older run on main can still publish.", MOVE)
+        elif "issue_comment" in text and "github.ref" in concurrency and "run_id" not in concurrency:
+            report("warn", "ci", f"{name} runs for pull-request comments in main's concurrency group, so a comment cancels the release on main.", MOVE)
+    for workflow in building:
+        name = workflow.relative_to(top).as_posix()
+        for job, body in jobs(texts[workflow]).items():
+            if PACKAGING.search(body) and VERSION_ACTION not in body:
+                report("error", "ci", f"Job {job} in {name} builds packages without first running the version action.", MOVE)
+            elif VERSION_ACTION in body and VERSION_ACTION + "latest" not in body:
+                report("warn", "ci", f"Job {job} in {name} pins the version action instead of using @latest.", RELEASE)
 
 
 def check_assets(root):

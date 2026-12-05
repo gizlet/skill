@@ -1,6 +1,6 @@
 # Polish the Store listing
 
-The listing is the first thing players see, on screens from the handheld's 640×480 to a large desktop window. Make every app's listing complete and good-looking before its first release, and keep it current with each release. The Store reads `gizlet.toml` and its files at the release tag, so listing changes reach players with the next version.
+The listing is the first thing players see, on screens from the handheld's 640×480 to a large desktop window. Make every app's listing complete and good-looking before its first release, and keep it current with each release. The Store reads `gizlet.toml` and its files at the release tag, so listing changes reach the dev channel with the next development release, after the next merge to `main`, and the stable channel with the next stable release.
 
 ## Where each field appears
 

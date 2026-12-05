@@ -8,7 +8,7 @@
 
 > 根据 https://github.com/gizlet/skill 创建一个游戏并发布到 Gizlet 商店。
 >
-> 根据 https://github.com/gizlet/skill 的最新版本，把当前仓库升级到最新的 Gizlet 项目规范，并配置 CI，让合并到 main 后自动构建，有新版本时自动发布。
+> 根据 https://github.com/gizlet/skill 的最新版本，把当前仓库升级到最新的 Gizlet 项目规范，并配置 CI，让每次合并到 main 都发布开发版，打版本 tag 时发布稳定版。
 >
 > 根据 https://github.com/gizlet/skill 检查当前仓库，并修复所有不符合 Gizlet 规范的地方。
 >
@@ -40,4 +40,4 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | 识别 TF 卡，在桌面程序里安装或更新 Gizlet OS，并验证能否开机 | [刷机 Skill](skills/gizlet-flash/SKILL.md) |
 | 安装 macOS 或 Windows 版 Gizlet Launcher | [桌面版安装 Skill](skills/gizlet-desktop/SKILL.md) |
 
-在已有 Gizlet 项目的仓库里继续开发时，agent 会复用该仓库。如果从普通目录或其他仓库开始新项目，agent 会引导你创建独立的本地 Git 仓库。首次提交包含可运行的项目骨架，以及 `README.md`、`AGENTS.md`、`gizlet.toml` 和你选择的许可证，之后的改动分步提交。需要发布时，agent 会确认 GitHub 仓库归属、名称和可见性，再创建 GitHub 仓库。如果你需要注册或登录 GitHub，agent 会引导你在浏览器里完成。GitHub Actions 使用自己的身份发布到商店。掌机试玩需要实体设备。
+在已有 Gizlet 项目的仓库里继续开发时，agent 会复用该仓库。如果从普通目录或其他仓库开始新项目，agent 会引导你创建独立的本地 Git 仓库。首次提交包含可运行的项目骨架，以及 `README.md`、`AGENTS.md`、`gizlet.toml` 和你选择的许可证，之后的改动分步提交。需要发布时，agent 会确认 GitHub 仓库归属、名称和可见性，再创建 GitHub 仓库。如果你需要注册或登录 GitHub，agent 会引导你在浏览器里完成。GitHub Actions 使用自己的身份发布到商店：每次 push 到 `main` 都向商店的开发通道发布 `<version>-dev.<run number>`，推送 tag `v<version>` 时发布稳定版。掌机试玩需要实体设备。
