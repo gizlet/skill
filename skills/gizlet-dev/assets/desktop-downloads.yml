@@ -24,6 +24,8 @@ jobs:
           ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
           lfs: true
+      # The same version as the game packages, for the installer names and metadata.
+      - uses: gizlet/.github/.github/actions/version@latest
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: gizlet-packages

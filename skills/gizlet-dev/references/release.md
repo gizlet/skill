@@ -15,17 +15,38 @@ For a private repo, the owner needs to grant the [gizlet-bot GitHub App](https:/
 ## Build and release
 
 1. Review tracked files for secrets and confirm rights to shipped assets. Complete and review the Store listing as the [Store listing guide](store-listing.md) describes: descriptions and translations, a full-bleed icon, the cover, screenshots, colour, controls, and about pages. If the card uses a `pattern`, preview it on both Store surfaces using the [Store card art guide](design.md#store-card-art). Use the [format specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md) for field formats, and fix every error the [project check](../scripts/check-project.py) reports before releasing.
-2. Build a package per declared target and tier: Gizlet OS, and Windows and macOS unless the README explains why not, following the [platform guide](desktop-packages.md). Inside, include the target executable, root `manifest.json`, `CHECKSUMS`, and runtime assets. The release asset name is `<id>-<version>-<target>-<tier>.gzl`. Verify the manifest against the tag's `gizlet.toml`.
-3. Add the [Store CI template](../assets/store-ci.yml) or update the existing workflow. Match the package step to the repository. The shared [`store-release.yml`](https://github.com/gizlet/.github/blob/latest/.github/workflows/store-release.yml) consumes `gizlet-packages` from the same run, creates the matching `v<version>` release, uploads the assets, and indexes it with GitHub Actions OIDC. The release job needs `contents: write` and `id-token: write`. If using the template to retry from an existing tag, run `gh workflow run store-ci.yml --ref <tag>`.
-4. Commit and push through the user's repository workflow when the request authorizes publishing. For a new repository with `main` as its default branch, the first push can publish the initial version. On an existing repository, prepare a version change for the requested release and land it on `main` through the repository's normal merge process. A merge with an unchanged version runs CI and skips creating a new release.
+2. Build a package per declared target and tier: Gizlet OS, and Windows and macOS unless the README explains why not, following the [platform guide](desktop-packages.md). Inside, include the target executable, root `manifest.json`, `CHECKSUMS`, and runtime assets. The release asset name is `<id>-<version>-<target>-<tier>.gzl`, with the full version CI releases, such as `0.2.1-dev.52`. Verify the manifest against the `gizlet.toml` the package was built from.
+3. Add the [Store CI template](../assets/store-ci.yml) or update the existing workflow, as the [migration rules](migration.md#move-to-release-channels) describe. Match the package step to the repository. Every job that builds packages or installers runs `gizlet/.github/.github/actions/version@latest` right after checkout; it writes this run's version into the runner's `gizlet.toml` without committing it, so `./scripts/dev.sh package` writes it into `manifest.json` and the package names. Steps that need the version use the action's `version`, `tag` and `channel` outputs, or the release job's, never their own reading of `gizlet.toml`. Keep the template's `concurrency` and give the `push` trigger no `paths` or `paths-ignore`. The shared [`store-channels.yml`](https://github.com/gizlet/.github/blob/latest/.github/workflows/store-channels.yml) consumes `gizlet-packages` from the same run, creates the GitHub Release and its tag, uploads the assets, and indexes it with GitHub Actions OIDC. The release job needs `contents: write` and `id-token: write`.
+4. Commit and push through the user's repository workflow when the request authorizes publishing. Every push to `main` publishes, whether a pull request merge or a direct push, and documentation-only changes too.
+
+## Release channels
+
+`version` in `gizlet.toml` is the plain version the developer maintains, such as `0.2.1`, or an upstream version plus a packaging revision for a port, such as `1.20.4.5`. It never has a `-` or `+` suffix; CI adds one. Raise it only after a stable release or for an agreed release.
+
+| Run | Version | Store channel | What it publishes |
+| --- | --- | --- | --- |
+| Pull request | `0.2.1-dev.<run number>` | none | Nothing: tests and packages only |
+| Push to `main` | `0.2.1-dev.<run number>` | dev | A GitHub pre-release tagged `v0.2.1-dev.<run number>` on that commit, with no new commit on `main`. Once it is `ready`, the other development releases and their tags are deleted. |
+| Tag `v0.2.1` on a commit in `main` | `0.2.1` | stable | A GitHub Release. Stable releases are never deleted. |
+
+A newer push to `main` cancels the older run, including a release in progress, and the next run deletes the draft it may leave. A new repository's first push to `main` publishes `0.1.0-dev.N`; the stable channel has nothing to install until `v0.1.0` is tagged.
+
+To publish a stable release when the user asks for one, tag the commit on `main` whose `gizlet.toml` has that version, then open a pull request that raises `version`, normally its last number by one:
+
+```sh
+git tag v0.2.1 COMMIT && git push origin v0.2.1
+```
+
+A tag that differs from `v<version>`, or a commit outside `main`'s history, fails without a release. Until `version` is raised, merges keep publishing `0.2.1-dev.N`. That sorts below `0.2.1` in semver, so devices do not offer it as an update.
 
 ## Verify and recover
 
-Watch the matching GitHub Actions run through its Store verification job. Confirm it refers to the intended commit and tag. Check the exact release and the selected install target, substituting the actual values and using URLs the workflow reports when available.
+Watch the matching GitHub Actions run through its Store verification job. Confirm it refers to the intended commit and tag. Check the exact release and the selected install target, substituting the actual values and using URLs the workflow reports when available. Development releases are installed from the dev channel, stable ones without a channel.
 
 ```sh
-curl -fsS 'https://gizlet.io/api/v1/gizlets/github.com/OWNER/REPO/releases/v0.1.0'
+curl -fsS 'https://gizlet.io/api/v1/gizlets/github.com/OWNER/REPO/releases/v0.1.0-dev.7'
+curl -fsS 'https://gizlet.io/api/v1/gizlets/github.com/OWNER/REPO/install?target=aarch64-unknown-linux-gnu&tier=lite&channel=dev'
 curl -fsS 'https://gizlet.io/api/v1/gizlets/github.com/OWNER/REPO/install?target=aarch64-unknown-linux-gnu&tier=lite'
 ```
 
-Require `ready` for the requested tag and check that the install response points to that tag. Open the share page at `https://gizlet.io/github.com/OWNER/REPO` and report `listed` or `unlisted` separately from installability. If CI or the Store fails, inspect the failing job or release error. Rerun a transient failure, or fix the source and issue a new version when a published tag contains incorrect files. Report the stage and exact error if blocked.
+Require `ready` for the requested tag and check that the install response for its channel points to that tag. Open the share page at `https://gizlet.io/github.com/OWNER/REPO` and report `listed` or `unlisted` separately from installability. If CI or the Store fails, inspect the failing job or release error. To retry, rerun the latest run on `main`, which reuses its tag when it points to the same commit, or run the publishing workflow on a stable tag, for example `gh workflow run store-ci.yml --ref v<version>`; a rerun of an older run on `main` fails instead of replacing a newer release. When a published release contains incorrect files, fix the source: the next merge publishes a new development release, and a stable fix needs a new `version` and tag. Report the stage and exact error if blocked.

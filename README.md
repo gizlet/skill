@@ -8,7 +8,7 @@ Send your agent a request like one of these.
 
 > Use https://github.com/gizlet/skill to create a game and publish it to the Gizlet Store.
 >
-> Use the latest version of https://github.com/gizlet/skill to update this repository to the current Gizlet conventions. Set up CI so merges into main build the project and publish new versions.
+> Use the latest version of https://github.com/gizlet/skill to update this repository to the current Gizlet conventions. Set up CI so every merge into main publishes a development release and a version tag publishes a stable release.
 >
 > Use https://github.com/gizlet/skill to check this repository and fix everything that does not follow the Gizlet conventions.
 >
@@ -40,4 +40,4 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | Identify a TF card, install or update Gizlet OS in the desktop app, and check first boot | [Flashing skill](skills/gizlet-flash/SKILL.md) |
 | Install the Gizlet Launcher for macOS or Windows | [Desktop skill](skills/gizlet-desktop/SKILL.md) |
 
-When you work on a Gizlet in its own checkout, the agent reuses that repository. When you start a project outside its own Gizlet checkout, the agent guides you through creating a dedicated local Git repository. Its first commit holds a runnable skeleton with `README.md`, `AGENTS.md`, `gizlet.toml`, and the license you choose. Later changes refine it in separate commits. If you request publication, it can create the GitHub repository once the owner, name, and visibility are clear. If you need a GitHub account or need to sign in, the agent guides you through the browser. GitHub Actions publishes to the Store using its own identity. Handheld playtesting requires a physical device.
+When you work on a Gizlet in its own checkout, the agent reuses that repository. When you start a project outside its own Gizlet checkout, the agent guides you through creating a dedicated local Git repository. Its first commit holds a runnable skeleton with `README.md`, `AGENTS.md`, `gizlet.toml`, and the license you choose. Later changes refine it in separate commits. If you request publication, it can create the GitHub repository once the owner, name, and visibility are clear. If you need a GitHub account or need to sign in, the agent guides you through the browser. GitHub Actions publishes to the Store using its own identity: every push to `main` releases `<version>-dev.<run number>` to the Store's development channel, and pushing the tag `v<version>` releases the stable version. Handheld playtesting requires a physical device.
