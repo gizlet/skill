@@ -41,7 +41,7 @@ After the questions, and before any work, write the goal as one short message th
 - **What:** the game or app in one or two sentences, with its one signature mechanic or top task.
 - **For whom and when:** the audience and the situation where it is used, with a session length for games.
 - **Scope:** the smallest playable or usable slice to build first, and what is left out.
-- **Target:** the device, stack and input, such as the R36S at 640×480 with the D-pad, A and B, and the stack the [development guide](development.md) recommends for it.
+- **Target:** the device, stack and input, such as the R36S with the D-pad, A and B (the layout adapts to every screen size, 640×480 being the smallest), and the stack the [development guide](development.md) recommends for it.
 - **Acceptance checks:** how you will know it works, split into what you can check on the desktop, in CI and in the Store, and what needs a real handheld.
 - **Publication:** agree on Store installation, playable GitHub Pages, and standalone Mac and Windows downloads as applicable. Identify the Store languages, GitHub owner, repository name and visibility.
 - **Assumptions:** every choice you made for the user because they said "you decide".
