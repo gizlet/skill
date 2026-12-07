@@ -13,7 +13,7 @@ Use this guide once the scope and project name are agreed and the project reposi
 | `LICENSE` | The license the user chooses for the project's code. Ask when the request leaves it open and suggest MIT, which Gizlet's example apps use. Name the user or the GitHub owner and the current year in the notice. |
 | `gizlet.toml` | `id`, `name`, `version = "0.1.0"`, `runtime`, the [Store classification](store-listing.md#classification), and the planned `[[packages]]`. Include Gizlet OS, plus Windows and macOS as the [platform guide](desktop-packages.md) describes. Follow the [format specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md) and choose an `id` that can stay fixed after the first release. Keep `version` plain, without a `-` or `+` suffix: once CI is set up, the first push to `main` publishes the development release `0.1.0-dev.N`, and the stable channel has nothing to install until `v0.1.0` is tagged, as the [release guide](release.md#release-channels) describes. |
 | `.gitignore` | The stack's build outputs, `dist/`, and local editor and OS files. |
-| Project scaffold | The smallest app on the chosen stack that opens its 640×480 screen, with `scripts/dev.sh` and committed lockfiles. |
+| Project scaffold | The smallest app on the chosen stack that fills whatever screen or window it opens on and lays out from its size ([Screen size](development.md#screen-size)), with `scripts/dev.sh` and committed lockfiles. |
 
 Keep the license notices of any example code you copy, and record third-party assets in `ASSETS.md` as the [CC0 catalog](cc0-assets.md) describes. Write the README and `AGENTS.md` in English unless the user chooses another language for the repository.
 
