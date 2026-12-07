@@ -1,6 +1,6 @@
 # Package for Gizlet OS, Windows, and macOS
 
-Every gizlet ships a Gizlet OS package. Apps also ship Windows and macOS packages by default, so Gizlet for Windows and Gizlet for macOS can install them from the Store.
+Every gizlet ships a Gizlet OS package. Apps also ship Windows and macOS packages by default, so Gizlet for Windows and Gizlet for macOS can install them from the Store, and a [web package](distribution.md#play-in-the-gizletio-player) so anyone can play them in the browser.
 
 | Platform | `target` | `tier` | `entry` | CI runner |
 | --- | --- | --- | --- | --- |

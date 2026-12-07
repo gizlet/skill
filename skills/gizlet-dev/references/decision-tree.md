@@ -43,7 +43,7 @@ After the questions, and before any work, write the goal as one short message th
 - **Scope:** the smallest playable or usable slice to build first, and what is left out.
 - **Target:** the device, stack and input, such as the R36S with the D-pad, A and B (the layout adapts to every screen size, 640×480 being the smallest), and the stack the [development guide](development.md) recommends for it.
 - **Acceptance checks:** how you will know it works, split into what you can check on the desktop, in CI and in the Store, and what needs a real handheld.
-- **Publication:** agree on Store installation, playable GitHub Pages, and standalone Mac and Windows downloads as applicable. Identify the Store languages, GitHub owner, repository name and visibility.
+- **Publication:** Store installation, plus [browser play](distribution.md#play-in-the-gizletio-player) in the gizlet.io player by default so people can try it before installing; agree on GitHub Pages and standalone Mac and Windows downloads as applicable. Identify the Store languages, GitHub owner, repository name and visibility.
 - **Assumptions:** every choice you made for the user because they said "you decide".
 
 Wait for an answer. Treat only a clear approval as confirmation. When the user asks for changes, revise the goal and show it again. Once they confirm, work to the goal without asking again, and ask only when a new fact would change it: tell the user what changed and get a new confirmation before going on. Keep the confirmed goal in the repository's `README.md` or `AGENTS.md`, so later sessions know what was agreed.
