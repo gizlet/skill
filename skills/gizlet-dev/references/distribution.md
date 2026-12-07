@@ -1,6 +1,6 @@
 # Browser play and standalone downloads
 
-For new games, agree on the player entry points when choosing the stack. For an existing project, keep its game, save format, and CI checks. Offer browser play for games that can run on the web, and standalone installers when players want to play without installing a Launcher. Desktop `.gzl` packages serve the Launchers separately.
+For new games, agree on the player entry points when choosing the stack. For an existing project, keep its game, save format, and CI checks. Ship a web package for every app that can run in a browser, so anyone can try it at gizlet.io with **Play online** before installing anything; skip it only when the app cannot run there, such as one that needs the handheld's hardware, and say why in the README. Offer standalone installers when players want to play without installing a Launcher. Desktop `.gzl` packages serve the Launchers separately.
 
 ## Play in the gizlet.io player
 

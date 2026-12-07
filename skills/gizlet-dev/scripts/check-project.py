@@ -26,6 +26,7 @@ SERVICES = f"{DEVELOPMENT}#services"
 LISTING = "references/store-listing.md"
 CLASSIFICATION = f"{LISTING}#classification"
 DESKTOP = "references/desktop-packages.md"
+WEB = "references/distribution.md#play-in-the-gizletio-player"
 DESKTOP_INPUT = "references/desktop-input.md"
 MIGRATION = "references/migration.md"
 RELEASE = "references/release.md"
@@ -219,8 +220,10 @@ def check_art(root, spec, screenshots):
             check_icon(file, info)
         elif role == "cover" and (info[0] * 9 != info[1] * 16 or info[0] < 1280):
             report("error", "art", f"{file} is {info[0]}x{info[1]}; the cover must be 16:9 and at least 1280x720.", LISTING)
-        elif role == "screenshot" and info[:2] not in ((640, 480), (1280, 960)):
-            report("error", "art", f"{file} is {info[0]}x{info[1]}; screenshots must be 640x480 or 1280x960 captures.", LISTING)
+        elif role == "screenshot" and info[0] * 3 != info[1] * 4:
+            report("error", "art", f"{file} is {info[0]}x{info[1]}; screenshots must be 4:3 captures, 1024x768 recommended.", LISTING)
+        elif role == "screenshot" and info[0] < 1024:
+            report("warn", "art", f"{file} is {info[0]}x{info[1]}; capture screenshots at 1024x768 or larger so they stay sharp on the gizlet page.", LISTING)
 
 
 def untranslated(spec, field):
@@ -344,6 +347,8 @@ def check_platforms(spec):
     for target, platform in DESKTOP_TARGETS.items():
         if target not in targets:
             report("warn", "platforms", f"gizlet.toml declares no {platform} package ({target}); add one or state in the README why the app cannot run there.", DESKTOP)
+    if "wasm32-unknown-emscripten" not in targets:
+        report("warn", "platforms", "gizlet.toml declares no web package (wasm32-unknown-emscripten), so nobody can try the app at gizlet.io before installing; add one or state in the README why it cannot run in a browser.", WEB)
 
 
 def check_desktop_input(root, spec):

@@ -9,7 +9,7 @@ Match the user's language. Resolve linked files relative to this skill directory
 
 ## Choose the route
 
-- **Browser play or standalone desktop downloads** → [distribution guide](references/distribution.md). Use it when planning a new game's channels or adding them to an existing repository.
+- **Browser play or standalone desktop downloads** → [distribution guide](references/distribution.md). Every app that can run in a browser ships a web package so it can be played at gizlet.io; use the guide when planning a new app's channels or adding them to an existing repository.
 
 - **New or undecided** → [decision tree](references/decision-tree.md). Start from what the user already said, even when that is only "develop an app". Interview the user with questions whose answers change the project, then write the goal and have the user confirm it before you build or publish anything.
 - **Design a game, write a scene, or design an app** → [design](references/design.md). Deliver only the stage requested when the user asks to discuss.
