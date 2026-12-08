@@ -30,7 +30,10 @@ WEB = "references/distribution.md#play-in-the-gizletio-player"
 DESKTOP_INPUT = "references/desktop-input.md"
 MIGRATION = "references/migration.md"
 RELEASE = "references/release.md"
-CHANNELS = f"{RELEASE}#release-channels"
+RELEASE_GITHUB = "references/release-github.md"
+RELEASE_LOCAL = "references/release-local.md"
+CHANNELS = f"{RELEASE_GITHUB}#release-channels"
+HOSTED_VERSIONS = f"{RELEASE_LOCAL}#versions"
 MOVE = f"{MIGRATION}#move-to-release-channels"
 ASSETS = "references/cc0-assets.md"
 SPEC = "https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md"
@@ -39,6 +42,7 @@ ID = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
 VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}")
 PLAIN_VERSION = re.compile(r"[0-9][0-9A-Za-z.]{0,47}")
 TARGET = re.compile(r"[a-z0-9_]+(-[a-z0-9_.]+){2,3}")
+HOSTED = re.compile(r"gizlet\.io/[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?/[a-z0-9._-]{1,100}")
 BUTTONS = ("dpad", "a", "b", "x", "y", "l", "r", "start", "select")
 TIERS = ("lite", "full")
 LANGUAGES = ("zh-CN",)
@@ -53,6 +57,7 @@ LOCKFILES = {"Cargo.toml": "Cargo.lock", "pubspec.yaml": "pubspec.lock"}
 COMMANDS = ("run", "build", "test", "package")
 STORE_RELEASE = "gizlet/.github/.github/workflows/store-release.yml@"
 STORE_CHANNELS = "gizlet/.github/.github/workflows/store-channels.yml@"
+HOSTED_BUILD = "gizlet/.github/.github/workflows/hosted-build.yml@"
 VERSION_ACTION = "gizlet/.github/.github/actions/version@"
 PACKAGING = re.compile(r"dev\.sh[\"']?\s+(package|installer)\b|flutter_gizlet\s+build")
 LOCAL_WORKFLOW = re.compile(r"uses:\s*\./(\.github/workflows/[^\s@#]+\.ya?ml)")
@@ -195,7 +200,7 @@ def image_info(path):
 def check_icon(icon, info):
     width, height, alpha = info
     if width != height or width < 256:
-        report("error", "icon", f"{icon} is {width}x{height}; the icon must be a square of at least 256x256.", RELEASE)
+        report("error", "icon", f"{icon} is {width}x{height}; the icon must be a square of at least 256x256.", LISTING)
     elif width < 512:
         report("warn", "icon", f"{icon} is {width}x{height}; export the icon at 512x512 or larger.", LISTING)
     if alpha is None:
@@ -203,9 +208,9 @@ def check_icon(icon, info):
     corners = [alpha(x, y) for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1))]
     edges = [alpha(x, y) for x, y in ((width // 2, 0), (0, height // 2), (width // 2, height - 1), (width - 1, height // 2))]
     if min(edges) == 255 and min(corners) < 255:
-        report("error", "icon", f"{icon} has its own rounded corners; Gizlet rounds icons itself, so draw it to the edges of the square.", RELEASE)
+        report("error", "icon", f"{icon} has its own rounded corners; Gizlet rounds icons itself, so draw it to the edges of the square.", LISTING)
     elif min(edges) < 255:
-        report("warn", "icon", f"{icon} is transparent at its edges, so it looks padded or cut out; draw it to the edges of the square unless that is intended.", RELEASE)
+        report("warn", "icon", f"{icon} is transparent at its edges, so it looks padded or cut out; draw it to the edges of the square unless that is intended.", LISTING)
 
 
 def check_art(root, spec, screenshots):
@@ -402,13 +407,18 @@ def check_manifest(root):
     name = spec.get("name")
     if not (isinstance(name, str) and 0 < len(name) <= 80):
         report("error", "name", "gizlet.toml needs a name of at most 80 characters.", SPEC)
+    hosted = spec.get("hosted")
+    if hosted is not None and not (isinstance(hosted, str) and HOSTED.fullmatch(hosted) and hosted.rsplit("/", 1)[1] not in (".", "..")):
+        report("error", "hosted", "hosted must be gizlet.io/<owner>/<slug> in lower case, such as gizlet.io/idy/rocket-snail, as gizlet-publish.py create writes it.", RELEASE_LOCAL)
+    channels = HOSTED_VERSIONS if hosted is not None else CHANNELS
+    adds = "Each upload gets -dev.N from gizlet.io" if hosted is not None else "CI adds -dev.N to development releases"
     version = spec.get("version")
     if not (isinstance(version, str) and VERSION.fullmatch(version)):
         report("error", "version", "gizlet.toml needs a version that starts with a digit, such as 0.1.0.", SPEC)
     elif "-" in version or "+" in version:
-        report("error", "version", f"version {version} has a suffix; keep it plain, such as 0.1.0. CI adds -dev.N to development releases.", CHANNELS)
+        report("error", "version", f"version {version} has a suffix; keep it plain, such as 0.1.0. {adds}.", channels)
     elif not PLAIN_VERSION.fullmatch(version):
-        report("error", "version", f"version {version} must be digits, letters and dots of at most 48 characters.", CHANNELS)
+        report("error", "version", f"version {version} must be digits, letters and dots of at most 48 characters.", channels)
     check_packages(spec.get("packages"), spec.get("kind", "app") == "service")
     check_platforms(spec)
     check_desktop_input(root, spec)
@@ -427,6 +437,7 @@ def check_manifest(root):
             report("error", "files", f"gizlet.toml names {file}, which is not a file in the repository.", SPEC)
     check_art(root, spec, screenshots)
     check_controls(spec.get("controls"), spec.get("kind", "app") == "app")
+    return spec
 
 
 def check_commands(root):
@@ -465,17 +476,38 @@ def push_filters(text):
     return bool(push and re.search(r"^\s+paths(-ignore)?:", push.group(2), re.M))
 
 
-def check_ci(top):
+def check_hosted_ci(top, texts, hosted):
+    """A hosted gizlet publishes from gizlet.io; a bound repository may upload builds through hosted-build.yml."""
+    publishing = [workflow.relative_to(top).as_posix() for workflow, text in texts.items() if STORE_CHANNELS in text]
+    if publishing:
+        report("error", "ci", f"gizlet.toml has hosted = \"{hosted}\", but {', '.join(publishing)} publishes through store-channels.yml; a gizlet takes one route, so remove hosted or replace the release job with hosted-build.yml.", RELEASE)
+    for workflow, text in texts.items():
+        if HOSTED_BUILD not in text:
+            continue
+        name = workflow.relative_to(top).as_posix()
+        if "id-token: write" not in text:
+            report("error", "ci", f"{name} does not grant id-token: write for the hosted build upload.", RELEASE_LOCAL)
+        if HOSTED_BUILD + "latest" not in text:
+            report("warn", "ci", f"{name} pins hosted-build.yml instead of using @latest.", RELEASE_LOCAL)
+
+
+def check_ci(top, hosted=None):
     workflows = sorted((top / ".github" / "workflows").glob("*.y*ml"))
     texts = {workflow: workflow.read_text(encoding="utf-8") for workflow in workflows}
-    if not any(PULL_REQUESTS.search(text) and "dev.sh package" in text for text in texts.values()):
-        report("warn", "ci", "No workflow packages pull requests with ./scripts/dev.sh package.", MIGRATION)
     for workflow, text in texts.items():
         if STORE_RELEASE in text:
             report("error", "ci", f"{workflow.relative_to(top).as_posix()} publishes through store-release.yml; move it to release channels.", MOVE)
+    if hosted is not None:
+        check_hosted_ci(top, texts, hosted)
+        return
+    for workflow, text in texts.items():
+        if HOSTED_BUILD in text:
+            report("error", "ci", f"{workflow.relative_to(top).as_posix()} uploads through hosted-build.yml, but gizlet.toml has no hosted key.", RELEASE_LOCAL)
+    if not any(PULL_REQUESTS.search(text) and "dev.sh package" in text for text in texts.values()):
+        report("warn", "ci", "No workflow packages pull requests with ./scripts/dev.sh package.", MIGRATION)
     publishing = [workflow for workflow, text in texts.items() if STORE_CHANNELS in text]
     if not publishing:
-        report("error", "ci", "No workflow publishes through gizlet/.github's store-channels.yml.", RELEASE)
+        report("error", "ci", "No workflow publishes through gizlet/.github's store-channels.yml, and gizlet.toml has no hosted key; choose the release route.", RELEASE)
         return
     if len(publishing) > 1:
         names = ", ".join(workflow.name for workflow in publishing)
@@ -490,9 +522,9 @@ def check_ci(top):
         text = texts[workflow]
         name = workflow.relative_to(top).as_posix()
         if "id-token: write" not in text:
-            report("error", "ci", f"{name} does not grant id-token: write for the Store release.", RELEASE)
+            report("error", "ci", f"{name} does not grant id-token: write for the Store release.", RELEASE_GITHUB)
         if STORE_CHANNELS + "latest" not in text:
-            report("warn", "ci", f"{name} pins store-channels.yml instead of using @latest.", RELEASE)
+            report("warn", "ci", f"{name} pins store-channels.yml instead of using @latest.", RELEASE_GITHUB)
         if "dev.sh" not in text:
             report("warn", "ci", f"{name} does not build through scripts/dev.sh.", MIGRATION)
         if push_filters(text):
@@ -508,7 +540,7 @@ def check_ci(top):
             if PACKAGING.search(body) and VERSION_ACTION not in body:
                 report("error", "ci", f"Job {job} in {name} builds packages without first running the version action.", MOVE)
             elif VERSION_ACTION in body and VERSION_ACTION + "latest" not in body:
-                report("warn", "ci", f"Job {job} in {name} pins the version action instead of using @latest.", RELEASE)
+                report("warn", "ci", f"Job {job} in {name} pins the version action instead of using @latest.", RELEASE_GITHUB)
 
 
 def check_assets(root):
@@ -529,9 +561,9 @@ def main():
         report("error", "git", "The project is not in a Git repository.", SETUP)
     top = Path(toplevel.stdout.strip()) if toplevel.returncode == 0 else root
     check_files(root)
-    check_manifest(root)
+    spec = check_manifest(root)
     check_commands(root)
-    check_ci(top)
+    check_ci(top, spec.get("hosted") if spec else None)
     check_assets(root)
     findings.sort(key=lambda finding: finding[0] != "error")
     for level, rule, message in findings:
