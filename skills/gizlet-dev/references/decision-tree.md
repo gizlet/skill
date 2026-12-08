@@ -8,7 +8,7 @@ A request may name no idea at all, such as "help me develop an app and publish i
 flowchart TD
     Start["Identify the requested outcome"] --> Route{"What does the user need?"}
     Route -->|Upgrade an existing repo| Upgrade["Inspect repo and follow migration guide"]
-    Route -->|Publish an existing project| Publish["Check package and GitHub access"]
+    Route -->|Publish an existing project| Publish["Find or ask the release route, then check the package"]
     Route -->|New idea or design change| Audience["Who will use it, when, and for how long?"]
     Audience --> Kind{"What should they be able to do?"}
     Kind -->|Unsure| Ideas["Pitch 3 feasible game or app ideas"]
@@ -43,7 +43,7 @@ After the questions, and before any work, write the goal as one short message th
 - **Scope:** the smallest playable or usable slice to build first, and what is left out.
 - **Target:** the device, stack and input, such as the R36S with the D-pad, A and B (the layout adapts to every screen size, 640×480 being the smallest), and the stack the [development guide](development.md) recommends for it.
 - **Acceptance checks:** how you will know it works, split into what you can check on the desktop, in CI and in the Store, and what needs a real handheld.
-- **Publication:** Store installation, plus [browser play](distribution.md#play-in-the-gizletio-player) in the gizlet.io player by default so people can try it before installing; agree on GitHub Pages and standalone Mac and Windows downloads as applicable. Identify the Store languages, GitHub owner, repository name and visibility.
+- **Publication:** Store installation, plus [browser play](distribution.md#play-in-the-gizletio-player) in the gizlet.io player by default so people can try it before installing. First ask the release route with the two one-sentence options and the recommendation in [Ask the user](release.md#ask-the-user): from this computer with only a Gizlet account, or with GitHub. Then identify the Store languages, and for the GitHub route the GitHub owner, repository name and visibility, and GitHub Pages and standalone Mac and Windows downloads as applicable; for the local route, the hosted gizlet's slug.
 - **Assumptions:** every choice you made for the user because they said "you decide".
 
 Wait for an answer. Treat only a clear approval as confirmation. When the user asks for changes, revise the goal and show it again. Once they confirm, work to the goal without asking again, and ask only when a new fact would change it: tell the user what changed and get a new confirmation before going on. Keep the confirmed goal in the repository's `README.md` or `AGENTS.md`, so later sessions know what was agreed.

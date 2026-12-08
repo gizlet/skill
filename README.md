@@ -8,6 +8,8 @@ Send your agent a request like one of these.
 
 > Use https://github.com/gizlet/skill to create a game and publish it to the Gizlet Store.
 >
+> Use https://github.com/gizlet/skill to publish this game to the Gizlet Store from my computer. I don't have a GitHub account.
+>
 > Use the latest version of https://github.com/gizlet/skill to update this repository to the current Gizlet conventions. Set up CI so every merge into main publishes a development release and a version tag publishes a stable release.
 >
 > Use https://github.com/gizlet/skill to check this repository and fix everything that does not follow the Gizlet conventions.
@@ -37,7 +39,13 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | Read the keyboard and controllers on Windows and macOS with the Launchers' key settings | [Desktop input guide](skills/gizlet-dev/references/desktop-input.md) |
 | Diagnose stutter or optimize a slow interaction | [Performance guide](skills/gizlet-dev/references/performance.md) |
 | Check an existing repository, fix what breaks the conventions, upgrade it, and publish | [Check and fix guide](skills/gizlet-dev/references/migration.md) and [release guide](skills/gizlet-dev/references/release.md) |
+| Publish from your computer with only a Gizlet account, or from GitHub with GitHub Actions | [Release guide](skills/gizlet-dev/references/release.md): [from this computer](skills/gizlet-dev/references/release-local.md) or [with GitHub](skills/gizlet-dev/references/release-github.md) |
 | Identify a TF card, install or update Gizlet OS in the desktop app, and check first boot | [Flashing skill](skills/gizlet-flash/SKILL.md) |
 | Install the Gizlet Launcher for macOS or Windows | [Desktop skill](skills/gizlet-desktop/SKILL.md) |
 
-When you work on a Gizlet in its own checkout, the agent reuses that repository. When you start a project outside its own Gizlet checkout, the agent guides you through creating a dedicated local Git repository. Its first commit holds a runnable skeleton with `README.md`, `AGENTS.md`, `gizlet.toml`, and the license you choose. Later changes refine it in separate commits. If you request publication, it can create the GitHub repository once the owner, name, and visibility are clear. If you need a GitHub account or need to sign in, the agent guides you through the browser. GitHub Actions publishes to the Store using its own identity: every push to `main` releases `<version>-dev.<run number>` to the Store's development channel, and pushing the tag `v<version>` releases the stable version. Handheld playtesting requires a physical device.
+When you work on a Gizlet in its own checkout, the agent reuses that repository. When you start a project outside its own Gizlet checkout, the agent guides you through creating a dedicated local Git repository. Its first commit holds a runnable skeleton with `README.md`, `AGENTS.md`, `gizlet.toml`, and the license you choose. Later changes refine it in separate commits. If you request publication, the agent first asks which of two routes the gizlet takes, once:
+
+- **From this computer**, you need only a Gizlet account. After you click Allow on gizlet.io, the agent builds the packages locally and uploads them with `gizlet-publish.py`. Each upload is a development build, `<version>-dev.<build>`, and gizlet.io keeps the version numbers; when you ask for a stable release, it publishes a kept development build as `<version>`. You can later bind a GitHub repository in the publish console, so pushes upload builds too.
+- **With GitHub**, the agent can create the GitHub repository once the owner, name, and visibility are clear. If you need a GitHub account or need to sign in, the agent guides you through the browser. GitHub Actions publishes to the Store using its own identity: every push to `main` releases `<version>-dev.<run number>` to the Store's development channel, and pushing the tag `v<version>` releases the stable version.
+
+Handheld playtesting requires a physical device.
