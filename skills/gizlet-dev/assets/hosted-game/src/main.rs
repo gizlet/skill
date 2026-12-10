@@ -1,5 +1,5 @@
+use gizlet_device_input::{Input, Mapped};
 use gizlet_game_host::{Game, HEIGHT, MAX_MODULE_BYTES, WIDTH};
-use gizlet_device_input::{InputConfig, Mapped, raylib::read_raylib};
 use raylib_sys as graphics;
 use std::io::Read;
 
@@ -12,7 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .take(MAX_MODULE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     let mut game = Game::load(&bytes).map_err(|error| error.to_string())?;
-    let mapping = InputConfig::load();
+    let mut input = Input::default();
     let initial = game
         .frame(0, [(0., 0.); 2], [0.; 2], 0.)
         .map_err(|error| error.to_string())?;
@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let result = (|| {
             while !graphics::WindowShouldClose() {
                 let state = if graphics::IsWindowFocused() {
-                    mapping.resolve(&read_raylib(true))
+                    input.read(graphics::GetTime()).mapped
                 } else {
                     Mapped::default()
                 };
