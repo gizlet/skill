@@ -20,9 +20,9 @@ Use `scripts/dev.sh` as the common entry point and keep native build details beh
 | `./scripts/dev.sh run` | Run the desktop prototype with keyboard input and an available controller. |
 | `./scripts/dev.sh build` | Build the local executable using committed lockfiles where supported. |
 | `./scripts/dev.sh test` | Run automated tests without needing the physical handheld. |
-| `./scripts/dev.sh package [TARGET...]` | Build the Gizlet OS package, or the named desktop targets, and write current `.gzl` files to `dist/`. Fail when a requested package cannot be built on this host. Take the version for `manifest.json` and the package names from `version` in `gizlet.toml`. |
+| `./scripts/dev.sh package [TARGET...]` | Build the Gizlet OS package, or the named targets, and write current `.gzl` files to `dist/`. Fail when a requested package cannot be built on this host. Take the version for `manifest.json` and the package names from `version` in `gizlet.toml`. |
 
-Ship Windows and macOS packages alongside the Gizlet OS package unless the app cannot run there, as the [platform guide](desktop-packages.md) describes.
+Ship the Gizlet OS package (required) and, for an app, the [web package](distribution.md#play-in-the-gizletio-player) unless it cannot run in a browser. Windows and macOS packages are optional; see the [platform guide](desktop-packages.md) when adding them.
 
 In CI, the version action has already written the run's full version, such as `0.2.1-dev.52`, into the runner's `gizlet.toml` before `package` runs, as the [release guide](release-github.md#release-channels) describes. So read it from there, and never compute, hard-code or add a suffix to the version in build scripts. Locally the packages carry the plain version.
 

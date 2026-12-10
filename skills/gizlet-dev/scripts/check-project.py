@@ -47,9 +47,9 @@ BUTTONS = ("dpad", "a", "b", "x", "y", "l", "r", "start", "select")
 TIERS = ("lite", "full")
 LANGUAGES = ("zh-CN",)
 DESKTOP_TARGETS = {
-    "x86_64-pc-windows-msvc": "Windows x64",
-    "aarch64-apple-darwin": "macOS on Apple silicon",
-    "x86_64-apple-darwin": "macOS on Intel",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
 }
 PLACEHOLDERS = ("PROJECT_NAME", "PURPOSE_SENTENCE", "RUN_DESCRIPTION", "BUILD_DESCRIPTION", "TEST_DESCRIPTION", "SKILL_REVISION")
 LICENSES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")
@@ -349,9 +349,6 @@ def check_platforms(spec):
         report("error", "platforms", "gizlet.toml declares no Gizlet OS package (aarch64-unknown-linux-gnu).", DESKTOP)
     if spec.get("kind", "app") != "app":
         return
-    for target, platform in DESKTOP_TARGETS.items():
-        if target not in targets:
-            report("warn", "platforms", f"gizlet.toml declares no {platform} package ({target}); add one or state in the README why the app cannot run there.", DESKTOP)
     if "wasm32-unknown-emscripten" not in targets:
         report("warn", "platforms", "gizlet.toml declares no web package (wasm32-unknown-emscripten), so nobody can try the app at gizlet.io before installing; add one or state in the README why it cannot run in a browser.", WEB)
 
@@ -372,7 +369,7 @@ def check_desktop_input(root, spec):
         return
     packages = spec.get("packages")
     targets = {package.get("target") for package in packages if isinstance(package, dict)} if isinstance(packages, list) else set()
-    if targets & DESKTOP_TARGETS.keys() and git(root, "grep", "--untracked", "-q", "GIZLET_INPUT_CONFIG", "--", ".").returncode != 0:
+    if targets & DESKTOP_TARGETS and git(root, "grep", "--untracked", "-q", "GIZLET_INPUT_CONFIG", "--", ".").returncode != 0:
         report("warn", "input", "The app ships desktop packages but never reads GIZLET_INPUT_CONFIG, so the Launchers' key and controller settings do not reach it.", DESKTOP_INPUT)
 
 
