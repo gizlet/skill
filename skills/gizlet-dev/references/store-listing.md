@@ -14,6 +14,7 @@ The listing is the first thing players see, on screens from the handheld's 640×
 | `color`, `pattern` | The cartridge shell, the gizlet page's header, and the background behind missing art. See [Store card art](design.md#store-card-art). |
 | `about` | The long description on the gizlet page. |
 | `controls` | The gizlet page and the handheld Store's detail view. |
+| `background` | A **Background audio** badge on the gizlet page, for an app that keeps playing after the player goes home. See [Background audio](background-audio.md). |
 
 ## Classification
 

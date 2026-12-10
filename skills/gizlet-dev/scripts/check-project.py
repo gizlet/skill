@@ -7,11 +7,13 @@ Prints one line per finding with the guide that defines the rule, relative to
 the gizlet-dev skill directory, then a summary. Exits 1 when it finds an error.
 """
 
+import json
 import os
 import re
 import struct
 import subprocess
 import sys
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -36,6 +38,7 @@ CHANNELS = f"{RELEASE_GITHUB}#release-channels"
 HOSTED_VERSIONS = f"{RELEASE_LOCAL}#versions"
 MOVE = f"{MIGRATION}#move-to-release-channels"
 ASSETS = "references/cc0-assets.md"
+BACKGROUND = "references/background-audio.md"
 SPEC = "https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md"
 
 ID = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
@@ -44,6 +47,7 @@ PLAIN_VERSION = re.compile(r"[0-9][0-9A-Za-z.]{0,47}")
 TARGET = re.compile(r"[a-z0-9_]+(-[a-z0-9_.]+){2,3}")
 HOSTED = re.compile(r"gizlet\.io/[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?/[a-z0-9._-]{1,100}")
 BUTTONS = ("dpad", "a", "b", "x", "y", "l", "r", "start", "select")
+BACKGROUNDS = ("audio",)
 TIERS = ("lite", "full")
 LANGUAGES = ("zh-CN",)
 DESKTOP_TARGETS = {
@@ -389,6 +393,47 @@ def check_controls(controls, app):
             report("error", "controls", f"controls[{index}] needs an action of at most 60 characters.", SPEC)
 
 
+def check_background(root, spec):
+    """`background` as the Store reads it, and the manifest.json of the packages in dist/ against it."""
+    declared = spec.get("background", [])
+    if "background" in spec:
+        if spec.get("kind", "app") == "service":
+            report("error", "background", "background is for apps; a service already runs in the background, so remove it.", BACKGROUND)
+            return
+        if not isinstance(declared, list):
+            report("error", "background", 'background must be a list, such as background = ["audio"].', BACKGROUND)
+            return
+        problems = 0
+        for index, value in enumerate(declared):
+            if value not in BACKGROUNDS:
+                report("error", "background", f"background[{index}] must be one of {', '.join(BACKGROUNDS)}.", BACKGROUND)
+                problems += 1
+            elif value in declared[:index]:
+                report("error", "background", f'background[{index}] "{value}" is listed twice.', BACKGROUND)
+                problems += 1
+        if problems:
+            return
+    # The newest package of each target and tier, as gizlet-publish.py upload picks them.
+    newest = {}
+    for path in sorted((root / "dist").glob("*.gzl")):
+        try:
+            with zipfile.ZipFile(path) as archive:
+                manifest = json.loads(archive.read("manifest.json"))
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            continue
+        if not isinstance(manifest, dict) or manifest.get("id") != spec.get("id"):
+            continue
+        pair = (str(manifest.get("target")), str(manifest.get("tier")))
+        modified = path.stat().st_mtime
+        if pair not in newest or modified > newest[pair][0]:
+            newest[pair] = (modified, path, manifest)
+    for _, path, manifest in sorted(newest.values(), key=lambda item: item[1].name):
+        built = manifest["background"] if "background" in manifest else []
+        if built != declared:
+            shown = path.relative_to(root).as_posix()
+            report("error", "background", f"{shown} has background {json.dumps(built)} in its manifest.json, but gizlet.toml says {json.dumps(declared)}, so the Store fails the release; copy background from gizlet.toml into manifest.json when packaging, then package again.", BACKGROUND)
+
+
 def check_manifest(root):
     path = root / "gizlet.toml"
     if not path.is_file():
@@ -434,6 +479,7 @@ def check_manifest(root):
             report("error", "files", f"gizlet.toml names {file}, which is not a file in the repository.", SPEC)
     check_art(root, spec, screenshots)
     check_controls(spec.get("controls"), spec.get("kind", "app") == "app")
+    check_background(root, spec)
     return spec
 
 
