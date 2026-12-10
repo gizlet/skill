@@ -32,13 +32,13 @@ Escape, Tab, F1–F12 and the modifier keys are reserved for the browser and the
 
 ```toml
 [dependencies]
-gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v1.2.0", features = ["raylib"] }
+gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.0.0", features = ["raylib"] }
 
 [features]
 gizlet-os = ["raylib-sys/nobuild", "gizlet-device-input/evdev"]
 ```
 
-Apps on [rayui](https://github.com/gizlet/rayui) 0.3 or later already read their controls this way: rayui depends on the crate and turns Gizlet buttons into actions. Other apps create one `gizlet_device_input::Input` and call `read(time, text_mode)` each frame. `Frame::mapped` holds the buttons, sticks and triggers, and `Frame::active(button)` also counts a tap released between two frames. While a text field takes the keyboard, pass `text_mode` true: the keys then type, except the arrows. [Overeaten](https://github.com/gizlet/overeaten)'s `src/input.rs` is a complete example.
+Apps on [rayui](https://github.com/gizlet/rayui) 0.5 or later already read their controls this way: rayui depends on the crate, turns Gizlet buttons into actions, and only collects desktop text while `!frame.keyboard_is_gamepad`. Other apps create one `gizlet_device_input::Input` and call `read(time)` each frame. `Frame::mapped` holds the buttons, sticks and triggers, `Frame::active(button)` also counts a tap released between two frames, and `Frame::keyboard_is_gamepad` tells whether the keyboard is currently acting as a virtual gamepad (desktop/web with no controller connected) or pure text input (Gizlet OS, or when a controller is connected). [Overeaten](https://github.com/gizlet/overeaten)'s `src/input.rs` is a complete example.
 
 The same code runs in a browser build (`wasm32-unknown-emscripten`), where `Input::read` takes the state from the page. Link the crate's `web/src/emscripten.js` with `-C link-arg=--js-library` (find it with `cargo metadata`, as Overeaten's `scripts/web.sh` does), and follow [browser play](distribution.md#play-in-the-gizletio-player) for the page.
 
