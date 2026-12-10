@@ -35,7 +35,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | Create the project repository and its first commit | [Project setup](skills/gizlet-dev/references/project-setup.md) |
 | Find game art, interface icons, and sounds | [CC0 asset catalog](skills/gizlet-dev/references/cc0-assets.md) |
 | Build locally and test on handhelds | [Development](skills/gizlet-dev/references/development.md) |
-| Publish a playable GitHub Pages site and standalone Mac and Windows installers | [Distribution workflows](skills/gizlet-dev/references/distribution.md) |
+| Publish for browser play (gizlet.io player, GitHub Pages) and optional standalone Mac and Windows installers | [Distribution workflows](skills/gizlet-dev/references/distribution.md) |
 | Read the keyboard and controllers on Windows and macOS with the Launchers' key settings | [Desktop input guide](skills/gizlet-dev/references/desktop-input.md) |
 | Diagnose stutter or optimize a slow interaction | [Performance guide](skills/gizlet-dev/references/performance.md) |
 | Check an existing repository, fix what breaks the conventions, upgrade it, and publish | [Check and fix guide](skills/gizlet-dev/references/migration.md) and [release guide](skills/gizlet-dev/references/release.md) |
