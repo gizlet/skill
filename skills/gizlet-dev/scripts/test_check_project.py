@@ -633,6 +633,249 @@ mount_name = "typo.sqfs"
             self.assertIn("unknown field(s): mount_name", joined, out)
             self.assertIn('missing payload file "port.sqfs"', joined, out)
 
+    def test_valid_bunjs_runtime_and_js_ts_runner_apps(self):
+        runtime_toml = """\
+id = "io.gizlet.runtime-bunjs"
+name = "Bun JS Runtime"
+version = "1.4.5.1"
+kind = "runtime"
+description = "Shared Bun 1.4.5 JavaScript/TypeScript ARM64 runtime for Gizlet OS, linking Runtime 1 glibc."
+color = "#C27A3E"
+license = "MIT"
+runtime = 1
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/gizlet-bun"
+rootfs = "runtime.sqfs"
+mount_names = ["bun.squashfs", "bunjs.squashfs"]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, runtime_toml, dev_sh="#!/bin/sh\n# build test package\n", with_art=False)
+            write_gzl(
+                tmp,
+                "io.gizlet.runtime-bunjs-1.4.5.1-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 3,
+                    "kind": "runtime",
+                    "id": "io.gizlet.runtime-bunjs",
+                    "name": "Bun JS Runtime",
+                    "version": "1.4.5.1",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/gizlet-bun",
+                    "rootfs": "runtime.sqfs",
+                    "mount_names": ["bun.squashfs", "bunjs.squashfs"],
+                },
+                {"runtime.sqfs": b"hsqs\x00\x00\x00\x00"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+        for slug, entry, extra_toml, manifest_extra in (
+            ("js-tool", "index.js", "", {}),
+            ("ts-tool", "src/main.ts", 'args = ["--mode", "handheld"]\n', {"args": ["--mode", "handheld"]}),
+        ):
+            with self.subTest(slug=slug):
+                app_toml = f"""\
+id = "dev.example.{slug}"
+name = "Example {slug}"
+version = "1.0.0"
+kind = "app"
+category = "app"
+subcategories = ["utility"]
+description = "A JavaScript/TypeScript handheld utility powered by Gizlet's shared Bun runtime."
+color = "#C27A3E"
+license = "MIT"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "基于质子 OS 共享 Bun 运行时的 JavaScript/TypeScript 工具。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Confirm"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-bunjs"
+entry = "{entry}"
+{extra_toml}"""
+                with tempfile.TemporaryDirectory() as tmp:
+                    init_project(tmp, app_toml)
+                    manifest = {
+                        "schema": 3,
+                        "kind": "app",
+                        "id": f"dev.example.{slug}",
+                        "name": f"Example {slug}",
+                        "version": "1.0.0",
+                        "runtime": 1,
+                        "target": "aarch64-unknown-linux-gnu",
+                        "tier": "lite",
+                        "runner": "github.com/gizlet/runtime-bunjs",
+                        "entry": entry,
+                        **manifest_extra,
+                    }
+                    write_gzl(
+                        tmp,
+                        f"dev.example.{slug}-1.0.0-aarch64-unknown-linux-gnu-lite.gzl",
+                        manifest,
+                        {entry: b"console.log('ok');\n"},
+                    )
+                    code, errors, warnings, out = run_check(tmp)
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual(errors, [], out)
+                    self.assertEqual(warnings, [], out)
+
+                    # Missing entry file in outer .gzl when payload is omitted must fail.
+                    write_gzl(
+                        tmp,
+                        f"dev.example.{slug}-1.0.0-aarch64-unknown-linux-gnu-lite.gzl",
+                        manifest,
+                        {},
+                    )
+                    code, errors, _, out = run_check(tmp)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(f'missing entry file "{entry}"', "\n".join(errors), out)
+
+    def test_valid_phase2_runtimes_and_godot4_westonpack_app(self):
+        phase2_mount_runtimes = (
+            ("runtime-godot4", "4.4.1", ["godot_4.3.squashfs", "godot_4.2.squashfs", "godot_4.4.squashfs"]),
+            ("runtime-love", "11.5.0", ["love_11.5.squashfs", "love_11.4.squashfs"]),
+            ("runtime-gmloader", "0.1.0", ["gmloader-next.squashfs", "gmloader.squashfs"]),
+            ("runtime-mono", "6.14.1", ["mono-6.12.0.122-aarch64.squashfs", "mono-6.12.squashfs", "mono.squashfs"]),
+            ("runtime-westonpack", "0.2.0", ["weston_pkg_0.2.squashfs", "weston_pkg_0.3.squashfs", "weston.squashfs"]),
+            ("runtime-box64", "0.4.4.0", ["box64.squashfs"]),
+            (
+                "runtime-java",
+                "21.0.13.1",
+                [
+                    "zulu17.squashfs",
+                    "jre17.squashfs",
+                    "zulu17.48.15-ca-jre17.0.10-linux.squashfs",
+                    "zulu17.54.21-ca-jre17.0.13-linux.squashfs",
+                ],
+            ),
+            ("runtime-python", "3.11.18", ["python_3.11.squashfs", "python3.squashfs"]),
+        )
+        for repo, version, mount_names in phase2_mount_runtimes:
+            with self.subTest(runtime=repo):
+                mounts_toml = json.dumps(mount_names)
+                toml = f"""\
+id = "io.gizlet.{repo}"
+name = "{repo}"
+version = "{version}"
+kind = "runtime"
+description = "Shared Phase 2 runtime {repo} for Gizlet OS."
+color = "#2D6A4F"
+runtime = 1
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+rootfs = "runtime.sqfs"
+mount_names = {mounts_toml}
+"""
+                with tempfile.TemporaryDirectory() as tmp:
+                    init_project(tmp, toml, dev_sh="#!/bin/sh\n# build test package\n", with_art=False)
+                    write_gzl(
+                        tmp,
+                        f"io.gizlet.{repo}-{version}-aarch64-unknown-linux-gnu-lite.gzl",
+                        {
+                            "schema": 3,
+                            "kind": "runtime",
+                            "id": f"io.gizlet.{repo}",
+                            "name": repo,
+                            "version": version,
+                            "runtime": 1,
+                            "target": "aarch64-unknown-linux-gnu",
+                            "tier": "lite",
+                            "rootfs": "runtime.sqfs",
+                            "mount_names": mount_names,
+                        },
+                        {"runtime.sqfs": b"hsqs\x00\x00\x00\x00"},
+                    )
+                    code, errors, warnings, out = run_check(tmp)
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual(errors, [], out)
+                    self.assertEqual(warnings, [], out)
+
+        godot4_port_toml = """\
+id = "dev.example.godot4-port"
+name = "Example Godot 4 Port"
+version = "1.0.0"
+kind = "app"
+category = "game"
+platform = "portmaster"
+subcategories = ["adventure"]
+description = "An original Godot 4.4 game packaged for Gizlet OS using runtime-pm, runtime-godot4, and runtime-westonpack."
+color = "#478CBF"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "通过 runtime-pm、runtime-godot4 与 runtime-westonpack 打包的原创 Godot 4 游戏。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Interact"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-pm"
+runtimes = ["github.com/gizlet/runtime-godot4", "github.com/gizlet/runtime-westonpack"]
+entry = "port.sh"
+payload = "port.sqfs"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, godot4_port_toml)
+            write_gzl(
+                tmp,
+                "dev.example.godot4-port-1.0.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 3,
+                    "kind": "app",
+                    "id": "dev.example.godot4-port",
+                    "name": "Example Godot 4 Port",
+                    "version": "1.0.0",
+                    "runtime": 1,
+                    "platform": "portmaster",
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "runner": "github.com/gizlet/runtime-pm",
+                    "runtimes": [
+                        "github.com/gizlet/runtime-godot4",
+                        "github.com/gizlet/runtime-westonpack",
+                    ],
+                    "entry": "port.sh",
+                    "payload": "port.sqfs",
+                },
+                {"port.sqfs": b"hsqs\x00\x00\x00\x00"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
 
 if __name__ == "__main__":
     unittest.main()
