@@ -250,6 +250,7 @@ Gizlet OS passes these environment variables to the runner:
 | `GIZLET_APP_ID` | Reverse-DNS ID of the app being launched |
 | `GIZLET_APP_DIR` | Unpacked app package directory (read-only) |
 | `GIZLET_SAVE_DIR` | Current profile's writable save directory for this app |
+| `GIZLET_SHARED_DIR` | Optional [public content directory](shared-downloads.md) shared across profiles for this app |
 | `GIZLET_LANG` | Active profile language code (`en`, `zh-CN`, ...) |
 | `GIZLET_SWAP_AB` | `"1"` when A/B are swapped, `"0"` otherwise |
 | `GIZLET_RUNTIME_1` | Active Gizlet OS `Runtime 1` root (e.g. `/data/device/runtime/1`) |
@@ -258,7 +259,7 @@ Gizlet OS passes these environment variables to the runner:
 | `GIZLET_RUNTIMES_JSON` | JSON array of mounted runtime dependencies: `[{"id":"...","mount_names":["..."],"path":"/run/gizlet/mnt/..."}]` |
 | `GIZLET_BROKER` | Unix socket for brokered root `gizlet` CLI calls when running unprivileged |
 
-On Gizlet OS v0.7.2+, the runner starts as the app's own unprivileged UID (`20000-59999`, `NoNewPrivs=1`). Enter `CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNS`, bind-mount and preserve `GIZLET_BROKER` so `gizlet input resolve --sh` and other allowed CLI calls keep working inside the container, keep package and runtime trees read-only with all writes directed into `GIZLET_SAVE_DIR`, and terminate all namespace descendants cleanly on exit.
+On Gizlet OS v0.7.2+, the runner starts as the app's own unprivileged UID (`20000-59999`, `NoNewPrivs=1`). Enter `CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNS`, bind-mount and preserve `GIZLET_BROKER` so `gizlet input resolve --sh` and other allowed CLI calls keep working inside the container, keep package and runtime trees read-only with personal writes directed into `GIZLET_SAVE_DIR` and optional shared content in `GIZLET_SHARED_DIR`, and terminate all namespace descendants cleanly on exit.
 
 ## Dependency resolution, garbage collection, and TF card support
 
