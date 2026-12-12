@@ -47,7 +47,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 
 在已有 Gizlet 项目的仓库里继续开发时，agent 会复用该仓库。如果从普通目录或其他仓库开始新项目，agent 会引导你创建独立的本地 Git 仓库。首次提交包含可运行的项目骨架，以及 `README.md`、`AGENTS.md`、`gizlet.toml` 和你选择的许可证，之后的改动分步提交。需要发布时，agent 会先问你走哪条路线，只问一次：
 
-- **从这台电脑直接发布**：只需要 Gizlet 账号。你在 gizlet.io 上点「允许」之后，agent 在本机打包，用 `gizlet-publish.py` 上传。每次上传是一个开发版 build，`<version>-dev.<build>`，版本号由 gizlet.io 维护；你说要发正式版时，agent 把保留着的开发版发成 `<version>`。以后可以在发布台绑定 GitHub 仓库，让推送也自动上传 build。
+- **从这台电脑直接发布**：只需要 Gizlet 账号。你在 gizlet.io 上点「允许」之后，agent 在本机打包，用 `gizlet-publish.py` 本地零拷贝写入 `<version>-dev.<build>` 并上传为开发版 build；你说要发稳定版时，agent 直接把稳定版指针切到该 build（或随时秒级回滚到上一稳定版）。以后可以在发布台绑定 GitHub 仓库，让推送也自动上传 build。
 - **用 GitHub 发布**：agent 会确认 GitHub 仓库归属、名称和可见性，再创建 GitHub 仓库。如果你需要注册或登录 GitHub，agent 会引导你在浏览器里完成。GitHub Actions 使用自己的身份发布到商店：每次 push 到 `main` 都向商店的开发通道发布 `<version>-dev.<run number>`，推送 tag `v<version>` 时发布稳定版。
 
 掌机试玩需要实体设备。
