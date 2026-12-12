@@ -17,7 +17,7 @@ Use `scripts/dev.sh` as the common entry point and keep native build details beh
 
 | Command | Behavior |
 | --- | --- |
-| `./scripts/dev.sh run` | Run the desktop prototype with keyboard input and an available controller. |
+| `./scripts/dev.sh run` | Run the desktop prototype with keyboard input and an available controller (`kind = "runtime"` projects omit `run`). |
 | `./scripts/dev.sh build` | Build the local executable using committed lockfiles where supported. |
 | `./scripts/dev.sh test` | Run automated tests without needing the physical handheld. |
 | `./scripts/dev.sh package [TARGET...]` | Build the Gizlet OS package, or the named targets, and write current `.gzl` files to `dist/`. Fail when a requested package cannot be built on this host. Take the version for `manifest.json` and the package names from `version` in `gizlet.toml`. |
@@ -54,6 +54,10 @@ For CI, keep the Store CI template's concurrency, version action, artifact and r
 ### Services
 
 A service (`kind = "service"`) runs in the background without a screen, so it ships a settings program as well: its own full-screen, controller-first interface for signing in and changing its configuration. Name it in each `[[packages]]` entry as `settings = "bin/NAME-settings"`, a path inside the package like `entry`. Gizlet OS v0.4.30 and newer refuse to install a service without one and show an installed one as needing an update, and the launcher has no other way to configure a service. Write the program like an app, laid out for the [screen it gets](#screen-size), with the D-pad, A and B, following `GIZLET_SWAP_AB` and `GIZLET_LANG`; Rust + raylib suits it. The launcher opens it from the service's page and passes `GIZLET_SERVICE_ID`, `GIZLET_SERVICE_DIR`, `GIZLET_STATE_DIR` (also `HOME`), where it keeps the configuration, and `GIZLET_RUNTIME_DIR`, where the running service keeps its sockets. The [launcher's settings contract](https://github.com/gizlet/os/blob/main/launcher/README.md#settings) has the details. [Gizlet Tailscale](https://github.com/gizlet/tailscale) is an example: its Rust + raylib program in `settings/` loads the runtime's raylib, draws an on-screen keyboard and QR codes, and asks the service's helper for the page and its changes.
+
+### Shared runtimes and runner-based games
+
+Games packaged for PortMaster (`github.com/gizlet/runtime-pm` plus optional engine runtimes such as `github.com/gizlet/runtime-frt`), RetroArch (`github.com/gizlet/runtime-retroarch`), or PPSSPP v2.0 (`github.com/gizlet/runtime-ppsspp`), as well as standalone `kind = "runtime"` packages built with Bazel + `@gizlet_os` against `Runtime 1`, use Schema 3 manifests. See the [shared runtimes guide](runtimes.md) for `gizlet.toml` and `manifest.json` templates, the unified runner CLI and environment contract, refcount GC, TF card support (`gizlet-card` v0.4.0), and copyright/DMCA rules.
 
 ### Background audio
 

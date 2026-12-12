@@ -10,7 +10,7 @@ The listing is the first thing players see, on screens from the handheld's 640×
 | `icon` | Small cards, lists, the Library, the cartridge's label window, and the handheld Launcher at 128×128, cropped to rounded corners. |
 | `screenshots` | The gizlet page, the desktop Launchers, and the handheld Store's detail view at 640×480. |
 | `name`, `description` | Every card and the gizlet page. Cards cut descriptions to one or two lines. |
-| `kind`, `category`, `subcategories` | The main group and matching subgroups in Explore. |
+| `kind`, `category`, `subcategories`, `platform` | The main group, matching subgroups in Explore, and (for games) platform filters on the Gizlet OS Launcher's Games view (`native`, `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, `psp`). |
 | `color`, `pattern` | The cartridge shell, the gizlet page's header, and the background behind missing art. See [Store card art](design.md#store-card-art). |
 | `about` | The long description on the gizlet page. |
 | `controls` | The gizlet page and the handheld Store's detail view. |
@@ -18,7 +18,7 @@ The listing is the first thing players see, on screens from the handheld's 640×
 
 ## Classification
 
-When creating or updating Store metadata, classify the project from its README and its actual gameplay or features. Honor the owner's explicit choices when they are valid for the project. Set `kind = "app"` for a foreground program and use `category = "game"` for games or `category = "app"` for apps and tools. For a background program, set `kind = "service"`, omit `category`, and give each package a `settings` program, as [Services](development.md#services) describes.
+When creating or updating Store metadata, classify the project from its README and its actual gameplay or features. Honor the owner's explicit choices when they are valid for the project. Set `kind = "app"` for a foreground program and use `category = "game"` for games or `category = "app"` for apps and tools. Games (`kind = "app"` and `category = "game"`) may also declare `platform` (`native`, `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, or `psp`) and copy it into `manifest.json` under Schema 3. For a background program, set `kind = "service"`, omit `category`, and give each package a `settings` program, as [Services](development.md#services) describes. For a shared runner or engine layer, set `kind = "runtime"`, omit `category`, `subcategories`, and `platform`, and follow the [shared runtimes guide](runtimes.md); runtimes are always hidden from public Store discovery.
 
 Set `subcategories` to the distinct, relevant IDs from the matching `game`, `app`, or `service` group. Use the exact lowercase IDs and write `subcategories = []` if the main group is the only accurate classification. The [complete subcategory catalog](subcategories.toml) pairs each ID with its Explore label.
 
@@ -34,7 +34,7 @@ subcategories = ["emulator"]
 
 ## Required for every app
 
-The [project check](../scripts/check-project.py) reports a missing item as an error. A `service` has no screen, so it needs no cover, screenshots, controls, or about pages.
+The [project check](../scripts/check-project.py) reports a missing item as an error. A `service` has no screen, so it needs no cover, screenshots, controls, or about pages. A `runtime` is hidden from Store discovery, so it needs no icon, cover, screenshots, controls, or about pages. Never publish copyrighted ROMs, BIOSes, or unlicensed commercial game assets; Gizlet enforces DMCA takedowns and a 3-strike repeat-infringer policy (`https://gizlet.io/dmca`).
 
 | Field | Requirement |
 | --- | --- |

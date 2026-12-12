@@ -1,0 +1,277 @@
+# Shared runtimes and Schema 3 packages
+
+Gizlet OS separates reusable engines, emulators, and compatibility layers from the base OS image (`Runtime 1`) as standalone `kind = "runtime"` packages distributed through the Gizlet Store. Apps declare the runner and engine runtimes they need in `gizlet.toml` and `manifest.json` under **Schema 3**; the Store resolves their dependency closure automatically, handhelds and desktop Launchers install each shared runtime once under `/data/device/packages/runtimes/<id>/` across all profiles, and uninstalling the last dependent app garbage-collects unreferenced runtimes automatically.
+
+Check the [package specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md) alongside this guide.
+
+## Official Phase 1 shared runtimes
+
+| Source key (`runner` / `runtimes`) | Package ID | Role | Entry / `mount_names` |
+| --- | --- | --- | --- |
+| `github.com/gizlet/runtime-pm` | `io.gizlet.runtime-pm` | PortMaster container runner: Rust `pm`, `$controlfolder` shims (`control.txt`, `device_info.txt`, `mod_GizletOS.txt`, `mount`, `harbourmaster`), `gptokeyb2`, `gl4es`; unprivileged userns + `userxattr` OverlayFS + page-budgeted `lower-rw` + `LD_PRELOAD=/usr/lib/libpm_cow.so` + PID 1 cleanup + `GIZLET_BROKER` forwarding | `entry = "bin/pm"`, `rootfs = "runtime.sqfs"` |
+| `github.com/gizlet/runtime-retroarch` | `io.gizlet.runtime-retroarch` | RetroArch 1.22.2 (KMSDRM/EGL/GLES3/ALSA) + 6 free Debian `forky` libretro cores: `nestopia` (NES), `bsnes_mercury_performance` (SNES), `mgba` (GBA), `gambatte` (GB/GBC), `beetle_pce_fast` (PC Engine), `beetle_wswan` (WonderSwan) | `entry = "bin/launch"`, `rootfs = "runtime.sqfs"` |
+| `github.com/gizlet/runtime-ppsspp` | `io.gizlet.runtime-ppsspp` | Upstream PPSSPP v2.0 + slim SDL3 (`KMSDRM`/`EGL`/`GLES`/`ALSA`) for PSP games and homebrew (`.elf`, `.pbp`, `.iso`, `.cso`) | `entry = "bin/launch"`, `rootfs = "runtime.sqfs"` |
+| `github.com/gizlet/runtime-frt` | `io.gizlet.runtime-frt` | Godot 3.5.2 FRT 2.1.0 pure engine runtime mounted alongside `runtime-pm` for Godot 3 PortMaster ports | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["frt_3.5.2.squashfs", "frt_3.5.squashfs"]` |
+
+## Packaging a runner-based app (`kind = "app"`, Schema 3)
+
+A runner-based app delegates execution to a shared `runner` runtime instead of shipping its own ELF executable. It still uses `kind = "app"`, appears on the Games/Apps shelves, and gets its own per-profile `GIZLET_SAVE_DIR`.
+
+### PortMaster game example
+
+```toml
+id = "dev.example.godot-port"
+name = "Example Port"
+version = "1.0.0"
+kind = "app"
+category = "game"
+platform = "portmaster"
+subcategories = ["platformer"]
+description = "An original Godot 3 handheld platformer packaged for Gizlet OS via PortMaster."
+color = "#2d5a7b"
+license = "MIT"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.jpg"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "通过 PortMaster 运行时打包到质子 OS 的原创 Godot 3 平台跳跃游戏。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "dpad"
+action = "Move"
+actions = { zh-CN = "移动" }
+
+[[controls]]
+button = "a"
+action = "Jump"
+actions = { zh-CN = "跳跃" }
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-pm"
+runtimes = ["github.com/gizlet/runtime-frt"]
+entry = "port.sh"
+payload = "port.sqfs"
+```
+
+### RetroArch homebrew game example
+
+```toml
+id = "dev.example.nes-homebrew"
+name = "Example NES Homebrew"
+version = "1.0.0"
+kind = "app"
+category = "game"
+platform = "nes"
+subcategories = ["shooter"]
+description = "An original 8-bit NES homebrew shooter built for Gizlet OS."
+color = "#b83b3b"
+license = "MIT"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.jpg"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "面向质子 OS 的原创 8 位 NES 自制射击游戏。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "dpad"
+action = "Move"
+actions = { zh-CN = "移动" }
+
+[[controls]]
+button = "a"
+action = "Fire"
+actions = { zh-CN = "射击" }
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-retroarch"
+entry = "rom/game.nes"
+args = ["--core", "nestopia"]
+```
+
+`runtime-retroarch` accepts `--core <name>` with any of its 6 built-in cores (`nestopia`, `bsnes_mercury_performance`, `mgba`, `gambatte`, `beetle_pce_fast`, `beetle_wswan`), or infers the core from the ROM extension (`.nes`/`.fds`/`.unf`/`.unif`, `.sfc`/`.smc`, `.gba`, `.gb`/`.gbc`, `.pce`, `.ws`/`.wsc`).
+
+### PPSSPP homebrew game example
+
+```toml
+platform = "psp"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-ppsspp"
+entry = "rom/game.elf"
+```
+
+`runtime-ppsspp` runs PSP homebrew/games such as `.elf`, `.pbp`, `.iso`, or `.cso` at `entry` and needs no extra `args` by default.
+
+### Schema 3 app rules
+
+- **`manifest.json` must emit `"schema": 3` and `"kind": "app"`** whenever `platform`, `runner`, `runtimes`, `args`, or `payload` is declared, and must copy those fields verbatim from `gizlet.toml`.
+- **`entry` is always required and non-empty** on `app` packages (canonical relative POSIX path, no leading `/`, no `.` or `..` segments):
+  - For `runtime-pm`, point to the launch script (e.g. `entry = "port.sh"`).
+  - For `runtime-retroarch`, point to the ROM file (e.g. `entry = "rom/game.nes"`).
+  - For `runtime-ppsspp`, point to the PSP executable or disc image (e.g. `entry = "rom/game.elf"` or `"rom/game.iso"`).
+  - When `runner` is set, the Store skips ELF executable checks on `entry`. If `payload` is omitted, `entry` must exist as a regular file in the outer `.gzl` zip. If `payload` is set, `entry` lives inside the mounted SquashFS `payload` image and need not exist in the outer zip.
+- **`runner`** (apps only): canonical lowercase Gizlet source key (`github.com/<owner>/<repo>` or `gizlet.io/<owner>/<slug>`) referencing a ready `kind = "runtime"` package that declares an `entry`. Automatically included in the package's runtime dependency closure. (On-device `gizlet run` also resolves package IDs such as `io.gizlet.runtime-pm` for local sideloaded packages, while Store publishing requires lowercase source keys.)
+- **`runtimes`** (apps and runtimes): optional list of up to 16 unique lowercase source keys referencing additional `kind = "runtime"` packages. Transitive dependencies are resolved topologically without cycles.
+- **`args`** (apps with `runner` only): optional list of up to 32 strings (at most 1024 characters each) forwarded to the runner after `--`.
+- **`payload`** (apps with `runner` only): optional single filename (no `/` or `..`, e.g. `payload = "port.sqfs"`) naming a SquashFS image (`hsqs` magic, regular file) at the root of the `.gzl`. Use `payload` when a PortMaster port contains symlinks or many small files, since `.gzl` zips forbid symlinks.
+- **`platform`** (top-level, only for `kind = "app"` with `category = "game"`): one of `native`, `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, or `psp`. Copied into `manifest.json` so the Gizlet OS Launcher's Games view can filter by platform.
+- **No web package required**: runner-based apps depend on Gizlet OS shared runtimes (`aarch64-unknown-linux-gnu`), so `check-project.py` does not warn when they omit `wasm32-unknown-emscripten`.
+
+### Copyright and DMCA compliance
+
+Never commit, upload, or distribute copyrighted commercial ROMs, console BIOS files, or unlicensed game assets in a Gizlet Store repository or hosted gizlet. Only publish original games, homebrew, or ports whose binaries and assets you are legally permitted to redistribute, with license notices recorded in `ASSETS.md` / `NOTICE.md`.
+
+Gizlet publishes its DMCA notice-and-takedown policy at `https://gizlet.io/dmca` (`dmca@gizlet.io`). Infringing releases are taken down (`unpublished` or `blocked`), and accounts or GitHub owners with 3 active DMCA takedowns are suspended under the repeat-infringer policy.
+
+## Building a shared runtime (`kind = "runtime"`, Schema 3)
+
+### Runnable runner `gizlet.toml`
+
+```toml
+id = "io.gizlet.runtime-example"
+name = "Example Runner Runtime"
+version = "0.1.0"
+kind = "runtime"
+description = "Shared example container runner for Gizlet OS, reusing Runtime 1."
+color = "#2E3B4E"
+license = "MIT"
+runtime = 1
+
+[names]
+zh-CN = "示例运行器运行时"
+
+[descriptions]
+zh-CN = "复用 Runtime 1 的质子 OS 共享示例运行器运行时。"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/launch"
+rootfs = "runtime.sqfs"
+```
+
+### Mount-only engine runtime `gizlet.toml`
+
+```toml
+id = "io.gizlet.runtime-engine"
+name = "Example Engine Runtime"
+version = "1.0.0"
+kind = "runtime"
+description = "Shared engine SquashFS mounted by runtime-pm for Gizlet OS ports."
+color = "#478CBF"
+license = "MIT"
+runtime = 1
+
+[names]
+zh-CN = "示例引擎运行时"
+
+[descriptions]
+zh-CN = "供 runtime-pm 挂载的质子 OS 共享引擎运行时。"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+rootfs = "runtime.sqfs"
+mount_names = ["engine_1.0.squashfs"]
+```
+
+Its corresponding `manifest.json` inside the `.gzl` must emit `"schema": 3` and `"kind": "runtime"`:
+
+```json
+{
+  "schema": 3,
+  "kind": "runtime",
+  "id": "io.gizlet.runtime-engine",
+  "name": "Example Engine Runtime",
+  "names": { "zh-CN": "示例引擎运行时" },
+  "version": "1.0.0",
+  "description": "Shared engine SquashFS mounted by runtime-pm for Gizlet OS ports.",
+  "descriptions": { "zh-CN": "供 runtime-pm 挂载的质子 OS 共享引擎运行时。" },
+  "color": "#478CBF",
+  "runtime": 1,
+  "target": "aarch64-unknown-linux-gnu",
+  "tier": "lite",
+  "rootfs": "runtime.sqfs",
+  "mount_names": ["engine_1.0.squashfs"]
+}
+```
+
+### Schema 3 runtime rules
+
+- `kind = "runtime"` and `runtime = 1` are required.
+- Disallowed fields: `category`, `subcategories`, `tags`, `platform`, `background`, `web_play`, `settings`, `capabilities`, `runner`, `args`, `payload`.
+- `[[packages]]` **must** declare `rootfs` (canonical relative path to a SquashFS image with `hsqs` magic, typically `"runtime.sqfs"`).
+- `entry` is **optional**: set it on runnable runners (e.g. `entry = "bin/pm"` or `"bin/launch"`, either in the outer `.gzl` or inside `rootfs`), and omit it (or set `null` in `manifest.json`) on mount-only engine runtimes such as `runtime-frt`.
+- `mount_names` is optional (runtimes only): up to 16 single-segment filenames (no `/` or `..`, e.g. `["frt_3.5.2.squashfs", "frt_3.5.squashfs"]`) exposed to runners in `GIZLET_RUNTIMES_JSON`.
+- `runtimes` is optional: a runtime may depend on up to 16 other runtimes without cycles.
+- Discovery hiding: the Store forces every `kind = "runtime"` package out of Explore, featured lists, search, rankings, and launcher Games/Apps/Services shelves. Runtimes need no `icon`, `cover`, `screenshots`, `controls`, or `about` pages, and `scripts/dev.sh` handles `build`, `test`, and `package` (no `run`).
+
+### Shared runtime invariants
+
+Follow the contract established by `gizlet/runtime-pm`, `gizlet/runtime-retroarch`, `gizlet/runtime-ppsspp`, and `gizlet/runtime-frt`:
+
+1. **Reproducible Bazel + `@gizlet_os` builds**: depend on `gizlet_os` (`debian_packages`, `debian_rootfs`, `krun_action`) in `MODULE.bazel` so Apple Silicon macOS (`libkrun`) and ARM64 Linux CI (`ubuntu-24.04-arm` namespaces) run the exact same hermetic build with zero network access inside build actions. Do not invoke bare `mmdebstrap` outside Bazel.
+2. **Runtime 1 snapshot alignment**: lock Debian packages against the same Debian `forky` arm64 snapshot as `gizlet/os/runtime/packages.json` (`20261208T000000Z`).
+3. **Zero duplicate system libraries**: never bundle `libc6`, `ld-linux-aarch64.so.1`, Mesa (`libEGL*`, `libGLES*`, `libgbm*`, `libdrm*`, `dri/*`), ALSA (`libasound*`), or `libSDL2*` inside `runtime.sqfs`. At runtime, bind `GIZLET_RUNTIME_1` (default `/data/device/runtime/1`) and its dynamic linker `Runtime 1/lib/ld-linux-aarch64.so.1` to `/lib/ld-linux-aarch64.so.1` (or launch via `Runtime 1/bin/gizlet-run`).
+4. **Compliance & corresponding source**: preserve upstream license notices and attach `*-NOTICE.md` and `*-source.tar` to releases for all GPL/LGPL and Debian components shipped in `runtime.sqfs`.
+
+### Unified runner CLI and environment contract
+
+Before starting a runner-backed app, Gizlet OS (`launcher/src/apps.rs` `runner_command` and `launcher/src/cli.rs`) loop-mounts the runner's `rootfs`, every transitive runtime dependency's `rootfs`, and the app's optional `payload` read-only under `/run/gizlet/mnt/`. It locates `<runner.entry>` in the runner package directory (falling back to `<GIZLET_RUNNER_ROOT>/<entry>`), sets the working directory to `GIZLET_APP_DIR`, and invokes:
+
+```sh
+<entry> run --dir=<app_or_payload_dir> --entry=<manifest.entry> --save=<save_dir> [-- <manifest.args...> <extra_args...>]
+```
+
+(`--` is included whenever `manifest.args` or runtime extra arguments are non-empty; `--dir=` points to `GIZLET_PAYLOAD_ROOT` when `payload` is declared, otherwise `GIZLET_APP_DIR`.)
+
+Gizlet OS passes these environment variables to the runner:
+
+| Variable | Value |
+| --- | --- |
+| `GIZLET_APP_ID` | Reverse-DNS ID of the app being launched |
+| `GIZLET_APP_DIR` | Unpacked app package directory (read-only) |
+| `GIZLET_SAVE_DIR` | Current profile's writable save directory for this app |
+| `GIZLET_LANG` | Active profile language code (`en`, `zh-CN`, ...) |
+| `GIZLET_SWAP_AB` | `"1"` when A/B are swapped, `"0"` otherwise |
+| `GIZLET_RUNTIME_1` | Active Gizlet OS `Runtime 1` root (e.g. `/data/device/runtime/1`) |
+| `GIZLET_RUNNER_ROOT` | Read-only SquashFS mount point of the runner's `rootfs` |
+| `GIZLET_PAYLOAD_ROOT` | Read-only SquashFS mount point of the app's `payload` (unset when the app has no `payload`) |
+| `GIZLET_RUNTIMES_JSON` | JSON array of mounted runtime dependencies: `[{"id":"...","mount_names":["..."],"path":"/run/gizlet/mnt/..."}]` |
+| `GIZLET_BROKER` | Unix socket for brokered root `gizlet` CLI calls when running unprivileged |
+
+On Gizlet OS v0.7.2+, the runner starts as the app's own unprivileged UID (`20000-59999`, `NoNewPrivs=1`). Enter `CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNS`, bind-mount and preserve `GIZLET_BROKER` so `gizlet input resolve --sh` and other allowed CLI calls keep working inside the container, keep package and runtime trees read-only with all writes directed into `GIZLET_SAVE_DIR`, and terminate all namespace descendants cleanly on exit.
+
+## Dependency resolution, garbage collection, and TF card support
+
+- **Store resolution**: `POST /api/v1/publish` and hosted build submit/promote reject any `runner` or `runtimes` reference that is missing, not `ready`, not `kind = "runtime"`, lacks `entry` (for `runner`), mismatches channel (`stable` apps require `stable` runtimes; `dev` accepts `stable` or `dev`), or forms a cycle. `/install` and `/api/v1/updates` return the topologically ordered `runtimes[]` closure so clients install runtimes before the app.
+- **Refcount GC**: on Gizlet OS (`gizlet uninstall`) and offline TF cards (`gizlet-card` v0.4.0), uninstalling an app automatically removes any runtime under `device/packages/runtimes/` that is no longer referenced directly or transitively by any remaining app or service. Manual removal of a runtime still referenced by an installed package is refused.
+- **Desktop TF card & inbox (`gizlet-card` v0.4.0)**: Gizlet Launcher for macOS and Windows decode Schema 3 manifests and `runtimes[]`, prefetch and cache dependencies, install or stage runtimes in topological order into `device/packages/runtimes/<id>/` (with `origin.json`) alongside apps, hide runtimes from app shelves while showing shared runtime usage, and run refcount GC on uninstall—so cards prepared on desktop boot straight into PortMaster and emulator games offline.
+
+## Local verification
+
+Run the [project check](../scripts/check-project.py) with Python 3.11+:
+
+```sh
+python3 scripts/check-project.py PROJECT_DIR
+```
+
+It validates Schema 3 `gizlet.toml` rules (`kind = "runtime"`, `platform`, `rootfs`, `runner`, `runtimes`, `args`, `payload`, `mount_names`), checks any built `.gzl` files in `dist/` for `"schema": 3` and matching `manifest.json` fields, and verifies that declared `rootfs` and `payload` images exist inside the archive with SquashFS `hsqs` headers.

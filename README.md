@@ -35,6 +35,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | Create the project repository and its first commit | [Project setup](skills/gizlet-dev/references/project-setup.md) |
 | Find game art, interface icons, and sounds | [CC0 asset catalog](skills/gizlet-dev/references/cc0-assets.md) |
 | Build locally and test on handhelds | [Development](skills/gizlet-dev/references/development.md) |
+| Package PortMaster/emulator games or build a shared runtime (`kind = "runtime"`, Schema 3) | [Shared runtimes guide](skills/gizlet-dev/references/runtimes.md) |
 | Publish for browser play (gizlet.io player, GitHub Pages) and optional standalone Mac and Windows installers | [Distribution workflows](skills/gizlet-dev/references/distribution.md) |
 | Read the keyboard and controllers on Windows and macOS with the Launchers' key settings | [Desktop input guide](skills/gizlet-dev/references/desktop-input.md) |
 | Keep music or radio playing after the player goes home on Gizlet OS | [Background audio](skills/gizlet-dev/references/background-audio.md) |
