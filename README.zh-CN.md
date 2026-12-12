@@ -35,6 +35,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | 创建项目仓库并完成首次提交 | [项目初始化指南](skills/gizlet-dev/references/project-setup.md) |
 | 寻找游戏美术、界面图标和音效 | [CC0 素材目录](skills/gizlet-dev/references/cc0-assets.md) |
 | 在本地构建并在掌机上测试 | [开发指南](skills/gizlet-dev/references/development.md) |
+| 打包 PortMaster / 模拟器游戏，或构建共享运行时（`kind = "runtime"`，Schema 3） | [共享运行时指南](skills/gizlet-dev/references/runtimes.md) |
 | 发布网页端试玩（gizlet.io 播放器、GitHub Pages）及可选的 Mac / Windows 独立安装包 | [跨平台发布指南](skills/gizlet-dev/references/distribution.md) |
 | 在 Windows 和 macOS 上读取键盘和手柄，并遵循 Launcher 的按键设置 | [桌面输入指南](skills/gizlet-dev/references/desktop-input.md) |
 | 在 Gizlet OS 上回到主页后，让音乐、电台继续播放 | [后台播放指南](skills/gizlet-dev/references/background-audio.md) |

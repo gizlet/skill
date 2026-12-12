@@ -39,13 +39,33 @@ HOSTED_VERSIONS = f"{RELEASE_LOCAL}#versions"
 MOVE = f"{MIGRATION}#move-to-release-channels"
 ASSETS = "references/cc0-assets.md"
 BACKGROUND = "references/background-audio.md"
+RUNTIMES = "references/runtimes.md"
 SPEC = "https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md"
 
 ID = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
 VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}")
 PLAIN_VERSION = re.compile(r"[0-9][0-9A-Za-z.]{0,47}")
 TARGET = re.compile(r"[a-z0-9_]+(-[a-z0-9_.]+){2,3}")
-HOSTED = re.compile(r"gizlet\.io/[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?/[a-z0-9._-]{1,100}")
+COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+HOSTED = re.compile(r"gizlet\.io/[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}/[a-z0-9._-]{1,100}")
+GITHUB_SOURCE = re.compile(r"github\.com/[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}")
+KINDS = ("app", "service", "runtime")
+GAME_PLATFORMS = ("native", "portmaster", "nes", "snes", "gb", "gba", "pce", "wswan", "psp")
+CAPABILITIES = ("CAP_NET_ADMIN", "CAP_NET_BIND_SERVICE", "CAP_NET_RAW")
+PACKAGE_FIELDS = {
+    "target",
+    "tier",
+    "entry",
+    "settings",
+    "rootfs",
+    "capabilities",
+    "runner",
+    "runtimes",
+    "args",
+    "payload",
+    "mount_names",
+}
+SQUASHFS_MAGIC = b"hsqs"
 BUTTONS = ("dpad", "a", "b", "x", "y", "l", "r", "start", "select")
 BACKGROUNDS = ("audio",)
 TIERS = ("lite", "full")
@@ -59,11 +79,12 @@ PLACEHOLDERS = ("PROJECT_NAME", "PURPOSE_SENTENCE", "RUN_DESCRIPTION", "BUILD_DE
 LICENSES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING")
 LOCKFILES = {"Cargo.toml": "Cargo.lock", "pubspec.yaml": "pubspec.lock"}
 COMMANDS = ("run", "build", "test", "package")
+RUNTIME_COMMANDS = ("build", "test", "package")
 STORE_RELEASE = "gizlet/.github/.github/workflows/store-release.yml@"
 STORE_CHANNELS = "gizlet/.github/.github/workflows/store-channels.yml@"
 HOSTED_BUILD = "gizlet/.github/.github/workflows/hosted-build.yml@"
 VERSION_ACTION = "gizlet/.github/.github/actions/version@"
-PACKAGING = re.compile(r"dev\.sh[\"']?\s+(package|installer)\b|flutter_gizlet\s+build")
+PACKAGING = re.compile(r"dev\.sh[\"']?\s+(package|installer|all)\b|flutter_gizlet\s+build")
 LOCAL_WORKFLOW = re.compile(r"uses:\s*\./(\.github/workflows/[^\s@#]+\.ya?ml)")
 PULL_REQUESTS = re.compile(r"\b(pull_request|issue_comment)\b")
 JPEG_FRAMES = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
@@ -84,7 +105,42 @@ def ignored(root, path):
 
 
 def canonical(path):
-    return isinstance(path, str) and not path.startswith("/") and all(part not in ("", ".", "..") for part in path.split("/"))
+    return (
+        isinstance(path, str)
+        and 0 < len(path) <= 200
+        and not path.startswith("/")
+        and "\\" not in path
+        and ":" not in path
+        and "\0" not in path
+        and all(part not in ("", ".", "..") for part in path.split("/"))
+    )
+
+
+def single_filename(name):
+    return (
+        canonical(name)
+        and "/" not in name
+        and ".." not in name
+        and not any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
+    )
+
+
+def is_source_key(value):
+    if not isinstance(value, str) or not value or value.endswith(".git"):
+        return False
+    if not (GITHUB_SOURCE.fullmatch(value) or HOSTED.fullmatch(value)):
+        return False
+    return value.rsplit("/", 1)[1] not in (".", "..")
+
+
+def dedup_list(values):
+    seen = set()
+    out = []
+    for item in values:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
 
 
 def png_rows(compressed, width, height, channels, wanted):
@@ -243,15 +299,37 @@ def untranslated(spec, field):
 def check_classification(spec):
     kind = spec.get("kind", "app")
     category = spec.get("category", "app")
-    if kind not in ("app", "service"):
-        report("error", "category", "kind must be app or service.", CLASSIFICATION)
+    if kind not in KINDS:
+        report("error", "category", "kind must be app, service, or runtime.", CLASSIFICATION)
         return
-    if kind == "service" and "category" in spec:
-        report("error", "category", "Omit category for a service.", CLASSIFICATION)
+    if kind == "runtime":
+        if "category" in spec:
+            report("error", "category", "Omit category for a runtime.", RUNTIMES)
+        if "subcategories" in spec:
+            report("error", "category", "Omit subcategories for a runtime.", RUNTIMES)
+        if "tags" in spec:
+            report("error", "category", "Omit tags for a runtime.", RUNTIMES)
+        if "platform" in spec:
+            report("error", "platform", 'platform is only for apps with category = "game".', RUNTIMES)
+        if "web_play" in spec:
+            report("error", "web-play", "Omit web_play for a runtime.", RUNTIMES)
         return
+    if kind == "service":
+        if "platform" in spec:
+            report("error", "platform", 'platform is only for apps with category = "game".', RUNTIMES)
+        if spec.get("web_play"):
+            report("error", "web-play", "web_play is for apps; omit it for a service.", SPEC)
+        if "category" in spec:
+            report("error", "category", "Omit category for a service.", CLASSIFICATION)
+            return
     if category not in ("app", "game"):
         report("error", "category", "category must be app or game.", CLASSIFICATION)
         return
+    if "platform" in spec:
+        if category != "game":
+            report("error", "platform", 'platform is only for apps with category = "game".', RUNTIMES)
+        elif not (isinstance(spec["platform"], str) and spec["platform"] in GAME_PLATFORMS):
+            report("error", "platform", f"platform must be one of {', '.join(GAME_PLATFORMS)}.", RUNTIMES)
     if "subcategories" not in spec:
         report("warn", "category", "Fill in subcategories from the Store catalog.", CLASSIFICATION)
         return
@@ -269,8 +347,22 @@ def check_classification(spec):
 
 
 def check_listing(spec, screenshots):
-    app = spec.get("kind", "app") == "app"
+    kind = spec.get("kind", "app")
+    app = kind == "app"
+    color = spec.get("color")
+    if color is not None and not (isinstance(color, str) and COLOR.fullmatch(color)):
+        report("error", "listing", "color must be #RRGGBB.", SPEC)
+    if len(screenshots) > 8:
+        report("error", "listing", "gizlet.toml lists more than 8 screenshots.", SPEC)
     description = spec.get("description")
+    if kind == "runtime":
+        if "description" not in spec:
+            report("warn", "listing", "gizlet.toml has no description.", RUNTIMES)
+        elif not (isinstance(description, str) and description.strip()):
+            report("error", "listing", "gizlet.toml has an empty description.", SPEC)
+        elif len(description) > 500:
+            report("error", "listing", "The description is longer than 500 characters.", SPEC)
+        return
     if not (isinstance(description, str) and description.strip()):
         report("error", "listing", "gizlet.toml has no description, so the Store keeps the gizlet unlisted.", LISTING)
     elif len(description) > 500:
@@ -282,10 +374,8 @@ def check_listing(spec, screenshots):
         report("error", "listing", f"gizlet.toml has no descriptions for {', '.join(missing)}.", LISTING)
     if not spec.get("icon"):
         report("error", "listing", "gizlet.toml names no icon, so the Store keeps the gizlet unlisted.", LISTING)
-    if not spec.get("color"):
+    if not color:
         report("error", "listing", "gizlet.toml has no color to match the cartridge and page to the art.", LISTING)
-    if len(screenshots) > 8:
-        report("error", "listing", "gizlet.toml lists more than 8 screenshots.", SPEC)
     if not app:
         return
     if not spec.get("cover"):
@@ -319,29 +409,116 @@ def check_files(root):
         report("warn", "gitignore", ".gitignore does not ignore dist/, where packages are written.", SETUP)
 
 
-def check_packages(packages, service):
+def check_packages(packages, kind):
     if not isinstance(packages, list) or not packages:
         report("error", "packages", "gizlet.toml declares no [[packages]].", SPEC)
         return
+    if len(packages) > 32:
+        report("error", "packages", "gizlet.toml declares more than 32 [[packages]].", SPEC)
+    service = kind == "service"
+    runtime = kind == "runtime"
     seen = set()
     for index, package in enumerate(packages):
-        package = package if isinstance(package, dict) else {}
-        target, tier, entry, settings = (package.get(key) for key in ("target", "tier", "entry", "settings"))
         where = f"packages[{index}]"
+        if not isinstance(package, dict):
+            report("error", "packages", f"{where} must be a table.", SPEC)
+            continue
+        unknown = sorted(set(package) - PACKAGE_FIELDS)
+        if unknown:
+            report("error", "packages", f"{where} has unknown field(s): {', '.join(unknown)}.", SPEC)
+        target, tier, entry, settings, rootfs, capabilities, runner, runtimes, args, payload, mount_names = (
+            package.get(key)
+            for key in ("target", "tier", "entry", "settings", "rootfs", "capabilities", "runner", "runtimes", "args", "payload", "mount_names")
+        )
         if not (isinstance(target, str) and TARGET.fullmatch(target)):
             report("error", "packages", f"{where} needs a target triple.", SPEC)
+        elif target == "wasm32-unknown-emscripten" and kind != "app":
+            report("error", "packages", f"{where} targets wasm32-unknown-emscripten, which only apps can.", SPEC)
         if tier not in TIERS:
             report("error", "packages", f"{where} needs tier lite or full.", SPEC)
-        if not canonical(entry):
+        if runtime:
+            if "entry" in package and not canonical(entry):
+                report("error", "packages", f"{where}.entry must be a canonical relative path inside the package.", RUNTIMES)
+        elif not canonical(entry):
             report("error", "packages", f"{where} needs an entry path relative to the package root.", SPEC)
         if service and not canonical(settings):
             report("error", "settings", f"{where} needs a settings path: Gizlet OS v0.4.30 and newer refuse a service without its settings program.", SERVICES)
         if not service and settings is not None:
             report("error", "settings", f"{where} names a settings program, which only a service has.", SPEC)
+        if runtime:
+            if not canonical(rootfs):
+                report("error", "rootfs", f"{where} is a runtime and must declare rootfs (such as runtime.sqfs).", RUNTIMES)
+        elif rootfs is not None:
+            if service:
+                report("error", "rootfs", f"{where} declares rootfs, which a service cannot have.", SPEC)
+            elif not canonical(rootfs):
+                report("error", "rootfs", f"{where}.rootfs must be a canonical relative path inside the package.", SPEC)
+        if capabilities is not None:
+            if not service:
+                report("error", "packages", f"{where} declares capabilities, which only services may have.", SPEC)
+            elif not isinstance(capabilities, list):
+                report("error", "packages", f"{where}.capabilities must be a list of {', '.join(CAPABILITIES)}.", SPEC)
+            else:
+                seen_caps = set()
+                for cap_index, cap in enumerate(capabilities):
+                    if not isinstance(cap, str) or cap not in CAPABILITIES:
+                        report("error", "packages", f"{where}.capabilities[{cap_index}] must be one of {', '.join(CAPABILITIES)}.", SPEC)
+                    elif cap in seen_caps:
+                        report("error", "packages", f'{where}.capabilities lists "{cap}" twice.', SPEC)
+                    else:
+                        seen_caps.add(cap)
+        if runner is not None:
+            if kind != "app":
+                report("error", "runner", f"{where}.runner is only for apps.", RUNTIMES)
+            elif not is_source_key(runner):
+                report("error", "runner", f"{where}.runner must be a lowercase source key (github.com/<owner>/<repo> or gizlet.io/<owner>/<slug>).", RUNTIMES)
+        if runtimes is not None:
+            if service:
+                report("error", "runtimes", f"{where}.runtimes is only for apps and runtimes.", RUNTIMES)
+            elif not isinstance(runtimes, list) or len(runtimes) > 16:
+                report("error", "runtimes", f"{where}.runtimes must be a list of at most 16 source keys.", RUNTIMES)
+            else:
+                for rt_index, rt in enumerate(runtimes):
+                    if not is_source_key(rt):
+                        report("error", "runtimes", f"{where}.runtimes[{rt_index}] must be a lowercase source key (github.com/<owner>/<repo> or gizlet.io/<owner>/<slug>).", RUNTIMES)
+        if args is not None:
+            if kind != "app":
+                report("error", "args", f"{where}.args is only for apps.", RUNTIMES)
+            elif runner is None:
+                report("error", "args", f"{where}.args requires runner.", RUNTIMES)
+            elif not isinstance(args, list) or len(args) > 32:
+                report("error", "args", f"{where}.args must be a list of at most 32 strings.", RUNTIMES)
+            else:
+                for arg_index, arg in enumerate(args):
+                    if not isinstance(arg, str) or len(arg) > 1024:
+                        report("error", "args", f"{where}.args[{arg_index}] must be a string of at most 1024 characters.", RUNTIMES)
+        if payload is not None:
+            if kind != "app":
+                report("error", "payload", f"{where}.payload is only for apps.", RUNTIMES)
+            elif runner is None:
+                report("error", "payload", f"{where}.payload requires runner.", RUNTIMES)
+            elif not single_filename(payload):
+                report("error", "payload", f"{where}.payload must be a single filename without / or .. (such as port.sqfs).", RUNTIMES)
+        if mount_names is not None:
+            if not runtime:
+                report("error", "mount-names", f"{where}.mount_names is only for runtimes.", RUNTIMES)
+            elif not isinstance(mount_names, list) or len(mount_names) > 16:
+                report("error", "mount-names", f"{where}.mount_names must be a list of at most 16 filenames.", RUNTIMES)
+            else:
+                for name_index, name in enumerate(mount_names):
+                    if not single_filename(name):
+                        report("error", "mount-names", f"{where}.mount_names[{name_index}] must be a single-segment filename without / or ..", RUNTIMES)
         pair = (str(target), str(tier))
         if pair in seen:
             report("error", "packages", f"{where} repeats {pair[0]} {pair[1]}.", SPEC)
         seen.add(pair)
+
+
+def all_runner_packages(spec):
+    packages = spec.get("packages")
+    return isinstance(packages, list) and bool(packages) and all(
+        isinstance(package, dict) and package.get("runner") is not None for package in packages
+    )
 
 
 def check_platforms(spec):
@@ -351,7 +528,7 @@ def check_platforms(spec):
     targets = {package.get("target") for package in packages if isinstance(package, dict)}
     if not any(isinstance(target, str) and target.startswith("aarch64-unknown-linux-") for target in targets):
         report("error", "platforms", "gizlet.toml declares no Gizlet OS package (aarch64-unknown-linux-gnu).", DESKTOP)
-    if spec.get("kind", "app") != "app":
+    if spec.get("kind", "app") != "app" or all_runner_packages(spec):
         return
     if "wasm32-unknown-emscripten" not in targets:
         report("warn", "platforms", "gizlet.toml declares no web package (wasm32-unknown-emscripten), so nobody can try the app at gizlet.io before installing; add one or state in the README why it cannot run in a browser.", WEB)
@@ -359,7 +536,7 @@ def check_platforms(spec):
 
 def check_desktop_input(root, spec):
     """Apps read their controls through gizlet/device-input (references/desktop-input.md)."""
-    if spec.get("kind", "app") != "app":
+    if spec.get("kind", "app") != "app" or all_runner_packages(spec):
         return
     copies = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "--", "*input_config.rs").stdout.split()
     for copy in copies:
@@ -394,25 +571,33 @@ def check_controls(controls, app):
 
 
 def check_background(root, spec):
-    """`background` as the Store reads it, and the manifest.json of the packages in dist/ against it."""
+    """`background` as the Store reads it, plus built `dist/*.gzl` manifest and Schema 3 checks."""
+    kind = spec.get("kind", "app")
     declared = spec.get("background", [])
+    background_valid = True
     if "background" in spec:
-        if spec.get("kind", "app") == "service":
+        if kind == "service":
             report("error", "background", "background is for apps; a service already runs in the background, so remove it.", BACKGROUND)
-            return
-        if not isinstance(declared, list):
+            background_valid = False
+        elif kind == "runtime":
+            report("error", "background", "background is for apps; a runtime cannot declare it, so remove it.", RUNTIMES)
+            background_valid = False
+        elif not isinstance(declared, list):
             report("error", "background", 'background must be a list, such as background = ["audio"].', BACKGROUND)
-            return
-        problems = 0
-        for index, value in enumerate(declared):
-            if value not in BACKGROUNDS:
-                report("error", "background", f"background[{index}] must be one of {', '.join(BACKGROUNDS)}.", BACKGROUND)
-                problems += 1
-            elif value in declared[:index]:
-                report("error", "background", f'background[{index}] "{value}" is listed twice.', BACKGROUND)
-                problems += 1
-        if problems:
-            return
+            background_valid = False
+        else:
+            for index, value in enumerate(declared):
+                if value not in BACKGROUNDS:
+                    report("error", "background", f"background[{index}] must be one of {', '.join(BACKGROUNDS)}.", BACKGROUND)
+                    background_valid = False
+                elif value in declared[:index]:
+                    report("error", "background", f'background[{index}] "{value}" is listed twice.', BACKGROUND)
+                    background_valid = False
+    packages_by_pair = {}
+    if isinstance(spec.get("packages"), list):
+        for package in spec["packages"]:
+            if isinstance(package, dict):
+                packages_by_pair[(str(package.get("target")), str(package.get("tier")))] = package
     # The newest package of each target and tier, as gizlet-publish.py upload picks them.
     newest = {}
     for path in sorted((root / "dist").glob("*.gzl")):
@@ -427,11 +612,58 @@ def check_background(root, spec):
         modified = path.stat().st_mtime
         if pair not in newest or modified > newest[pair][0]:
             newest[pair] = (modified, path, manifest)
-    for _, path, manifest in sorted(newest.values(), key=lambda item: item[1].name):
-        built = manifest["background"] if "background" in manifest else []
-        if built != declared:
-            shown = path.relative_to(root).as_posix()
-            report("error", "background", f"{shown} has background {json.dumps(built)} in its manifest.json, but gizlet.toml says {json.dumps(declared)}, so the Store fails the release; copy background from gizlet.toml into manifest.json when packaging, then package again.", BACKGROUND)
+    for pair, (_, path, manifest) in sorted(newest.items(), key=lambda item: item[1][1].name):
+        shown = path.relative_to(root).as_posix()
+        if background_valid:
+            built = manifest["background"] if "background" in manifest else []
+            if built != declared:
+                report("error", "background", f"{shown} has background {json.dumps(built)} in its manifest.json, but gizlet.toml says {json.dumps(declared)}, so the Store fails the release; copy background from gizlet.toml into manifest.json when packaging, then package again.", BACKGROUND)
+        pkg_spec = packages_by_pair.get(pair)
+        if not pkg_spec:
+            continue
+        needs_schema3 = (
+            kind == "runtime"
+            or "platform" in spec
+            or any(key in pkg_spec for key in ("runner", "runtimes", "args", "payload", "mount_names"))
+        )
+        schema = manifest.get("schema", 1)
+        if needs_schema3:
+            if schema != 3:
+                report("error", "schema", f"{shown} has schema {json.dumps(schema)} in manifest.json, but its Schema 3 fields require schema 3.", RUNTIMES)
+            if manifest.get("kind") != kind:
+                report("error", "schema", f"{shown} has kind {json.dumps(manifest.get('kind'))} in manifest.json, but gizlet.toml says {json.dumps(kind)}.", RUNTIMES)
+        elif schema == 3 and manifest.get("kind") != kind:
+            report("error", "schema", f"{shown} has schema 3 and kind {json.dumps(manifest.get('kind'))} in manifest.json, but gizlet.toml says {json.dumps(kind)}.", RUNTIMES)
+        for field in ("platform",):
+            if manifest.get(field) != spec.get(field):
+                report("error", "schema", f"{shown} has {field} {json.dumps(manifest.get(field))} in manifest.json, but gizlet.toml says {json.dumps(spec.get(field))}.", RUNTIMES)
+        for field in ("rootfs", "runner", "payload"):
+            if manifest.get(field) != pkg_spec.get(field):
+                report("error", "schema", f"{shown} has {field} {json.dumps(manifest.get(field))} in manifest.json, but gizlet.toml says {json.dumps(pkg_spec.get(field))}.", RUNTIMES)
+        if (manifest.get("entry") or None) != (pkg_spec.get("entry") or None):
+            report("error", "schema", f"{shown} has entry {json.dumps(manifest.get('entry'))} in manifest.json, but gizlet.toml says {json.dumps(pkg_spec.get('entry'))}.", RUNTIMES)
+        for field, dedup in (("runtimes", True), ("args", False), ("mount_names", True)):
+            have = manifest.get(field)
+            want = pkg_spec.get(field)
+            have_norm = (dedup_list(have) if dedup else list(have)) if isinstance(have, list) else ([] if have is None else have)
+            want_norm = (dedup_list(want) if dedup else list(want)) if isinstance(want, list) else []
+            if have_norm != want_norm:
+                report("error", "schema", f"{shown} has {field} {json.dumps(have_norm)} in manifest.json, but gizlet.toml says {json.dumps(want_norm)}.", RUNTIMES)
+        try:
+            with zipfile.ZipFile(path) as archive:
+                names = set(archive.namelist())
+                for sqfs_field in ("rootfs", "payload"):
+                    sqfs_path = pkg_spec.get(sqfs_field)
+                    if not canonical(sqfs_path):
+                        continue
+                    if sqfs_path not in names:
+                        report("error", sqfs_field, f"{shown} is missing {sqfs_field} file {json.dumps(sqfs_path)}.", RUNTIMES)
+                    else:
+                        with archive.open(sqfs_path) as member:
+                            if member.read(4) != SQUASHFS_MAGIC:
+                                report("error", sqfs_field, f"{shown} {sqfs_field} {json.dumps(sqfs_path)} is not a SquashFS image (missing hsqs magic).", RUNTIMES)
+        except (OSError, KeyError, zipfile.BadZipFile):
+            pass
 
 
 def check_manifest(root):
@@ -461,7 +693,10 @@ def check_manifest(root):
         report("error", "version", f"version {version} has a suffix; keep it plain, such as 0.1.0. {adds}.", channels)
     elif not PLAIN_VERSION.fullmatch(version):
         report("error", "version", f"version {version} must be digits, letters and dots of at most 48 characters.", channels)
-    check_packages(spec.get("packages"), spec.get("kind", "app") == "service")
+    if "runtime" in spec and (isinstance(spec["runtime"], bool) or spec["runtime"] != 1):
+        report("error", "runtime", "runtime must be 1.", SPEC)
+    kind = spec.get("kind", "app")
+    check_packages(spec.get("packages"), kind)
     check_platforms(spec)
     check_desktop_input(root, spec)
     check_classification(spec)
@@ -478,13 +713,14 @@ def check_manifest(root):
         if not (canonical(file) and (root / file).is_file()):
             report("error", "files", f"gizlet.toml names {file}, which is not a file in the repository.", SPEC)
     check_art(root, spec, screenshots)
-    check_controls(spec.get("controls"), spec.get("kind", "app") == "app")
+    check_controls(spec.get("controls"), kind == "app")
     check_background(root, spec)
     return spec
 
 
-def check_commands(root):
+def check_commands(root, kind="app"):
     dev = root / "scripts" / "dev.sh"
+    required = RUNTIME_COMMANDS if kind == "runtime" else COMMANDS
     if not dev.is_file():
         report("error", "dev-sh", "scripts/dev.sh is missing.", DEVELOPMENT)
     else:
@@ -492,7 +728,7 @@ def check_commands(root):
         if not os.access(dev, os.X_OK) or mode.startswith("100644"):
             report("error", "dev-sh", "scripts/dev.sh is not executable in the working tree or in Git.", DEVELOPMENT)
         text = dev.read_text(encoding="utf-8")
-        missing = [command for command in COMMANDS if not re.search(rf"\b{command}\b", text)]
+        missing = [command for command in required if not re.search(rf"\b{command}\b", text)]
         if missing:
             report("error", "dev-sh", f"scripts/dev.sh does not handle: {', '.join(missing)}.", DEVELOPMENT)
     for manifest, lockfile in LOCKFILES.items():
@@ -537,6 +773,10 @@ def check_hosted_ci(top, texts, hosted):
 def check_ci(top, hosted=None):
     workflows = sorted((top / ".github" / "workflows").glob("*.y*ml"))
     texts = {workflow: workflow.read_text(encoding="utf-8") for workflow in workflows}
+    ci_script = top / "scripts" / "ci.sh"
+    ci_sh_packages = ci_script.is_file() and bool(
+        re.search(r"dev\.sh[\"']?\s+(package|all)\b", ci_script.read_text(encoding="utf-8", errors="replace"))
+    )
     for workflow, text in texts.items():
         if STORE_RELEASE in text:
             report("error", "ci", f"{workflow.relative_to(top).as_posix()} publishes through store-release.yml; move it to release channels.", MOVE)
@@ -546,7 +786,10 @@ def check_ci(top, hosted=None):
     for workflow, text in texts.items():
         if HOSTED_BUILD in text:
             report("error", "ci", f"{workflow.relative_to(top).as_posix()} uploads through hosted-build.yml, but gizlet.toml has no hosted key.", RELEASE_LOCAL)
-    if not any(PULL_REQUESTS.search(text) and "dev.sh package" in text for text in texts.values()):
+    if not any(
+        PULL_REQUESTS.search(text) and ("dev.sh package" in text or (ci_sh_packages and "scripts/ci.sh" in text))
+        for text in texts.values()
+    ):
         report("warn", "ci", "No workflow packages pull requests with ./scripts/dev.sh package.", MIGRATION)
     publishing = [workflow for workflow, text in texts.items() if STORE_CHANNELS in text]
     if not publishing:
@@ -568,7 +811,7 @@ def check_ci(top, hosted=None):
             report("error", "ci", f"{name} does not grant id-token: write for the Store release.", RELEASE_GITHUB)
         if STORE_CHANNELS + "latest" not in text:
             report("warn", "ci", f"{name} pins store-channels.yml instead of using @latest.", RELEASE_GITHUB)
-        if "dev.sh" not in text:
+        if "dev.sh" not in text and not (ci_sh_packages and "scripts/ci.sh" in text):
             report("warn", "ci", f"{name} does not build through scripts/dev.sh.", MIGRATION)
         if push_filters(text):
             report("error", "ci", f"{name} sets paths or paths-ignore on push; every push to main publishes a development release.", MOVE)
@@ -580,7 +823,8 @@ def check_ci(top, hosted=None):
     for workflow in building:
         name = workflow.relative_to(top).as_posix()
         for job, body in jobs(texts[workflow]).items():
-            if PACKAGING.search(body) and VERSION_ACTION not in body:
+            packages_in_job = PACKAGING.search(body) or (ci_sh_packages and "scripts/ci.sh" in body)
+            if packages_in_job and VERSION_ACTION not in body:
                 report("error", "ci", f"Job {job} in {name} builds packages without first running the version action.", MOVE)
             elif VERSION_ACTION in body and VERSION_ACTION + "latest" not in body:
                 report("warn", "ci", f"Job {job} in {name} pins the version action instead of using @latest.", RELEASE_GITHUB)
@@ -594,6 +838,7 @@ def check_assets(root):
 
 
 def main():
+    findings.clear()
     if len(sys.argv) > 2:
         sys.exit("usage: check-project.py [PROJECT_DIR]")
     root = Path(sys.argv[1] if len(sys.argv) == 2 else ".").resolve()
@@ -605,7 +850,7 @@ def main():
     top = Path(toplevel.stdout.strip()) if toplevel.returncode == 0 else root
     check_files(root)
     spec = check_manifest(root)
-    check_commands(root)
+    check_commands(root, spec.get("kind", "app") if spec else "app")
     check_ci(top, spec.get("hosted") if spec else None)
     check_assets(root)
     findings.sort(key=lambda finding: finding[0] != "error")

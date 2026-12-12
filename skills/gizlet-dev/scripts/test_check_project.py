@@ -1,0 +1,638 @@
+#!/usr/bin/env python3
+"""Unit tests for check-project.py, focused on Schema 3 runtimes and runner-based apps."""
+
+import json
+import os
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+import zlib
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent / "check-project.py"
+
+
+def make_png(width, height):
+    """Build a minimal opaque RGB PNG of the given dimensions."""
+    def chunk(kind, data):
+        crc = zlib.crc32(kind + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    raw = b"".join(b"\x00" + b"\x20\x40\x60" * width for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(raw, 1))
+        + chunk(b"IEND", b"")
+    )
+
+
+ICON_PNG = make_png(512, 512)
+COVER_PNG = make_png(1280, 720)
+SHOT_PNG = make_png(1024, 768)
+
+WORKFLOW = """\
+name: Store CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+concurrency:
+  group: store-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: gizlet/.github/.github/actions/version@latest
+      - run: ./scripts/dev.sh package
+  release:
+    needs: package
+    permissions:
+      contents: write
+      id-token: write
+    uses: gizlet/.github/.github/workflows/store-channels.yml@latest
+"""
+
+
+def init_project(root, toml_text, *, dev_sh="#!/bin/sh\n# run build test package\n", with_art=True):
+    root = Path(root)
+    (root / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (root / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
+    (root / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    (root / ".gitignore").write_text("dist/\n", encoding="utf-8")
+    (root / "gizlet.toml").write_text(toml_text, encoding="utf-8")
+
+    scripts = root / "scripts"
+    scripts.mkdir(exist_ok=True)
+    dev = scripts / "dev.sh"
+    dev.write_text(dev_sh, encoding="utf-8")
+    dev.chmod(dev.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    wf = root / ".github" / "workflows"
+    wf.mkdir(parents=True, exist_ok=True)
+    (wf / "store-ci.yml").write_text(WORKFLOW, encoding="utf-8")
+
+    if with_art:
+        store = root / "store"
+        store.mkdir(exist_ok=True)
+        (store / "icon.png").write_bytes(ICON_PNG)
+        (store / "cover.png").write_bytes(COVER_PNG)
+        for idx in (1, 2, 3):
+            (store / f"s{idx}.png").write_bytes(SHOT_PNG)
+        (store / "about.en.md").write_text("About\n", encoding="utf-8")
+        (store / "about.zh-CN.md").write_text("简介\n", encoding="utf-8")
+
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+
+
+def write_gzl(root, name, manifest, extra_files=None):
+    dist = Path(root) / "dist"
+    dist.mkdir(exist_ok=True)
+    with zipfile.ZipFile(dist / name, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        for member, data in (extra_files or {}).items():
+            archive.writestr(member, data)
+
+
+def run_check(root):
+    result = subprocess.run([sys.executable, str(SCRIPT), str(root)], capture_output=True, text=True)
+    errors, warnings = [], []
+    for line in result.stdout.splitlines():
+        if line.startswith("error"):
+            errors.append(line)
+        elif line.startswith("warn"):
+            warnings.append(line)
+    return result.returncode, errors, warnings, result.stdout
+
+
+class CheckProjectSchema3Tests(unittest.TestCase):
+    def test_valid_runnable_runtime(self):
+        toml = """\
+id = "io.gizlet.runtime-pm"
+name = "PortMaster Runtime"
+version = "0.1.0"
+kind = "runtime"
+description = "Shared PortMaster container runner runtime layer for Gizlet OS."
+color = "#2E3B4E"
+runtime = 1
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/pm"
+rootfs = "runtime.sqfs"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml, dev_sh="#!/bin/sh\n# build test package\n", with_art=False)
+            write_gzl(
+                tmp,
+                "io.gizlet.runtime-pm-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 3,
+                    "kind": "runtime",
+                    "id": "io.gizlet.runtime-pm",
+                    "name": "PortMaster Runtime",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/pm",
+                    "rootfs": "runtime.sqfs",
+                },
+                {"runtime.sqfs": b"hsqs\x00\x00\x00\x00"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+    def test_valid_mount_only_engine_runtime(self):
+        toml = """\
+id = "io.gizlet.runtime-frt"
+name = "Godot 3 FRT Runtime"
+version = "3.5.2.0"
+kind = "runtime"
+description = "Shared Godot 3.5.2 FRT engine runtime mounted by runtime-pm for Gizlet OS ports."
+color = "#478CBF"
+runtime = 1
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+rootfs = "runtime.sqfs"
+mount_names = ["frt_3.5.2.squashfs", "frt_3.5.squashfs"]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml, dev_sh="#!/bin/sh\n# build test package\n", with_art=False)
+            write_gzl(
+                tmp,
+                "io.gizlet.runtime-frt-3.5.2.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 3,
+                    "kind": "runtime",
+                    "id": "io.gizlet.runtime-frt",
+                    "name": "Godot 3 FRT Runtime",
+                    "version": "3.5.2.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "rootfs": "runtime.sqfs",
+                    "mount_names": ["frt_3.5.2.squashfs", "frt_3.5.squashfs"],
+                },
+                {"runtime.sqfs": b"hsqs\x00\x00\x00\x00"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+    def test_valid_portmaster_runner_app_with_payload(self):
+        toml = """\
+id = "dev.example.godot-port"
+name = "Example Port"
+version = "1.0.0"
+kind = "app"
+category = "game"
+platform = "portmaster"
+subcategories = ["platformer"]
+description = "An original Godot 3 handheld platformer packaged for Gizlet OS via PortMaster."
+color = "#2d5a7b"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "通过 PortMaster 运行时打包到质子 OS 的原创 Godot 3 平台跳跃游戏。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Jump"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-pm"
+runtimes = ["github.com/gizlet/runtime-frt"]
+entry = "port.sh"
+payload = "port.sqfs"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            write_gzl(
+                tmp,
+                "dev.example.godot-port-1.0.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 3,
+                    "kind": "app",
+                    "id": "dev.example.godot-port",
+                    "name": "Example Port",
+                    "version": "1.0.0",
+                    "runtime": 1,
+                    "platform": "portmaster",
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "runner": "github.com/gizlet/runtime-pm",
+                    "runtimes": ["github.com/gizlet/runtime-frt"],
+                    "entry": "port.sh",
+                    "payload": "port.sqfs",
+                },
+                {"port.sqfs": b"hsqs\x00\x00\x00\x00"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+    def test_valid_retroarch_and_ppsspp_runner_apps(self):
+        for platform, runner, entry, extra in (
+            ("nes", "github.com/gizlet/runtime-retroarch", "rom/game.nes", 'args = ["--core", "nestopia"]\n'),
+            ("psp", "github.com/gizlet/runtime-ppsspp", "rom/game.elf", ""),
+        ):
+            with self.subTest(platform=platform):
+                toml = f"""\
+id = "dev.example.{platform}-homebrew"
+name = "Example {platform.upper()}"
+version = "1.0.0"
+kind = "app"
+category = "game"
+platform = "{platform}"
+subcategories = ["arcade"]
+description = "An original homebrew game built for Gizlet OS using a shared emulator runtime."
+color = "#b83b3b"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "基于共享模拟器运行时打包的原创自制游戏。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Action"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "{runner}"
+entry = "{entry}"
+{extra}"""
+                with tempfile.TemporaryDirectory() as tmp:
+                    init_project(tmp, toml)
+                    code, errors, warnings, out = run_check(tmp)
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual(errors, [], out)
+                    self.assertEqual(warnings, [], out)
+
+    def test_reject_runtime_missing_rootfs_and_forbidden_fields(self):
+        toml = """\
+id = "io.gizlet.bad-runtime"
+name = "Bad Runtime"
+version = "0.1.0"
+kind = "runtime"
+category = "app"
+subcategories = ["utility"]
+platform = "portmaster"
+background = ["audio"]
+web_play = true
+description = "Broken runtime config."
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-pm"
+args = ["--bad"]
+payload = "port.sqfs"
+settings = "bin/settings"
+capabilities = ["CAP_NET_ADMIN"]
+mount_names = ["sub/bad.sqfs", "../escape.sqfs"]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml, dev_sh="#!/bin/sh\n# build test package\n", with_art=False)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            for snippet in (
+                "must declare rootfs",
+                "Omit category for a runtime",
+                "Omit subcategories for a runtime",
+                'platform is only for apps with category = "game"',
+                "Omit web_play for a runtime",
+                "background is for apps; a runtime cannot declare it",
+                "runner is only for apps",
+                "args is only for apps",
+                "payload is only for apps",
+                "settings program, which only a service has",
+                "capabilities, which only services may have",
+                "mount_names[0] must be a single-segment filename",
+                "mount_names[1] must be a single-segment filename",
+            ):
+                self.assertIn(snippet, joined, out)
+
+    def test_reject_invalid_runner_app_fields(self):
+        toml = """\
+id = "dev.example.bad-app"
+name = "Bad Runner App"
+version = "1.0.0"
+kind = "app"
+category = "app"
+platform = "nes"
+subcategories = ["utility"]
+description = "An app testing malformed Schema 3 runner, runtimes, payload, and mount_names."
+color = "#123456"
+runtime = 2
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "测试非法 Schema 3 字段的应用。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Go"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "io.gizlet.runtime-pm"
+runtimes = ["github.com/Gizlet/runtime-frt", "github.com/gizlet/runtime-frt.git"]
+payload = "nested/port.sqfs"
+mount_names = ["frt.squashfs"]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            for snippet in (
+                "runtime must be 1",
+                "needs an entry path",
+                'platform is only for apps with category = "game"',
+                "packages[0].runner must be a lowercase source key",
+                "packages[0].runtimes[0] must be a lowercase source key",
+                "packages[0].runtimes[1] must be a lowercase source key",
+                "packages[0].payload must be a single filename",
+                "packages[0].mount_names is only for runtimes",
+            ):
+                self.assertIn(snippet, joined, out)
+
+    def test_reject_payload_and_args_without_runner_and_service_schema3(self):
+        app_toml = """\
+id = "dev.example.no-runner"
+name = "No Runner"
+version = "1.0.0"
+kind = "app"
+category = "game"
+platform = "dos"
+subcategories = ["arcade"]
+description = "An app declaring payload and args without runner, plus an invalid game platform."
+color = "#123456"
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "测试缺少 runner 的 payload 和 args。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Go"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/game"
+args = ["--flag"]
+payload = "port.sqfs"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, app_toml)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn("platform must be one of", joined, out)
+            self.assertIn("packages[0].args requires runner", joined, out)
+            self.assertIn("packages[0].payload requires runner", joined, out)
+
+        svc_toml = """\
+id = "dev.example.bad-service"
+name = "Bad Service"
+version = "1.0.0"
+kind = "service"
+subcategories = ["network"]
+description = "A service declaring disallowed rootfs, runtimes, and bad capabilities."
+color = "#123456"
+icon = "store/icon.png"
+
+[descriptions]
+zh-CN = "测试不允许的 service 字段。"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/svc"
+settings = "bin/svc-settings"
+rootfs = "runtime.sqfs"
+runtimes = ["github.com/gizlet/runtime-pm"]
+capabilities = ["CAP_SYS_ADMIN", "CAP_NET_ADMIN", "CAP_NET_ADMIN"]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, svc_toml)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn("declares rootfs, which a service cannot have", joined, out)
+            self.assertIn("runtimes is only for apps and runtimes", joined, out)
+            self.assertIn("capabilities[0] must be one of", joined, out)
+            self.assertIn('capabilities lists "CAP_NET_ADMIN" twice', joined, out)
+
+    def test_reject_bad_dist_schema3_manifest_and_non_squashfs(self):
+        toml = """\
+id = "io.gizlet.runtime-bad-dist"
+name = "Bad Dist Runtime"
+version = "0.1.0"
+kind = "runtime"
+description = "Runtime with broken dist manifest and non-SquashFS rootfs."
+color = "#2E3B4E"
+runtime = 1
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+rootfs = "runtime.sqfs"
+mount_names = ["engine.squashfs"]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml, dev_sh="#!/bin/sh\n# build test package\n", with_art=False)
+            write_gzl(
+                tmp,
+                "io.gizlet.runtime-bad-dist-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 1,
+                    "kind": "app",
+                    "id": "io.gizlet.runtime-bad-dist",
+                    "name": "Bad Dist Runtime",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "rootfs": "runtime.sqfs",
+                    "mount_names": ["wrong.squashfs"],
+                },
+                {"runtime.sqfs": b"not-squashfs"},
+            )
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn("require schema 3", joined, out)
+            self.assertIn('has kind "app"', joined, out)
+            self.assertIn("has mount_names", joined, out)
+            self.assertIn("not a SquashFS image", joined, out)
+
+    def test_valid_schema2_service_and_ci_sh_runtime(self):
+        svc_toml = """\
+id = "io.gizlet.sample-service"
+name = "Sample Service"
+version = "1.0.0"
+kind = "service"
+subcategories = ["network"]
+description = "A valid background service with settings program and network capability."
+color = "#224466"
+icon = "store/icon.png"
+
+[descriptions]
+zh-CN = "带设置界面和网络权限的合法后台服务。"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/svc"
+settings = "bin/svc-settings"
+capabilities = ["CAP_NET_ADMIN"]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, svc_toml)
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+        rt_toml = """\
+id = "io.gizlet.runtime-cish"
+name = "CI Script Runtime"
+version = "0.1.0"
+kind = "runtime"
+description = "Runtime built via scripts/ci.sh delegating to scripts/dev.sh package."
+color = "#224466"
+runtime = 1
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+rootfs = "runtime.sqfs"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, rt_toml, dev_sh="#!/bin/sh\n# build test package\n", with_art=False)
+            ci_sh = Path(tmp) / "scripts" / "ci.sh"
+            ci_sh.write_text("#!/bin/sh\n./scripts/dev.sh package\n", encoding="utf-8")
+            ci_sh.chmod(ci_sh.stat().st_mode | stat.S_IXUSR)
+            wf = Path(tmp) / ".github" / "workflows" / "store-ci.yml"
+            wf.write_text(WORKFLOW.replace("./scripts/dev.sh package", "./scripts/ci.sh"), encoding="utf-8")
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+    def test_reject_bool_runtime_unknown_package_key_and_missing_payload_member(self):
+        toml = """\
+id = "dev.example.edge"
+name = "Edge App"
+version = "1.0.0"
+kind = "app"
+category = "game"
+platform = "portmaster"
+subcategories = ["action"]
+description = "An app exercising bool runtime, unknown package field, and missing payload zip member."
+color = "#123456"
+runtime = true
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "测试边界情况的 Schema 3 应用。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Go"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-pm"
+entry = "port.sh"
+payload = "port.sqfs"
+mount_name = "typo.sqfs"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            write_gzl(
+                tmp,
+                "dev.example.edge-1.0.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 3,
+                    "kind": "app",
+                    "id": "dev.example.edge",
+                    "name": "Edge App",
+                    "version": "1.0.0",
+                    "runtime": 1,
+                    "platform": "portmaster",
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "runner": "github.com/gizlet/runtime-pm",
+                    "entry": "port.sh",
+                    "payload": "port.sqfs",
+                },
+                {},
+            )
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn("runtime must be 1", joined, out)
+            self.assertIn("unknown field(s): mount_name", joined, out)
+            self.assertIn('missing payload file "port.sqfs"', joined, out)
+
+
+if __name__ == "__main__":
+    unittest.main()
