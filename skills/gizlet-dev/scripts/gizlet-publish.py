@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Publish a Gizlet built on this computer to gizlet.io as a hosted gizlet.
+"""Publish a Gizlet built on this computer to gizlet.io (hosted or GitHub-linked).
 
-Usage: gizlet-publish.py [--project DIR] COMMAND [ARGS]
+Usage: gizlet-publish.py [--project DIR] [--repo KEY] COMMAND [ARGS]
 
 Commands:
-  login               Authorize this computer in the browser and store a publish-only token.
-  create SLUG         Create gizlet.io/<your handle>/SLUG from gizlet.toml and write `hosted` into it.
-  upload [--dist DIR] Upload the newest .gzl of every [[packages]] entry as a dev build and wait for its checks.
-  stable [--build N]  Publish a kept dev build, the latest by default, as the stable release.
-  version X.Y.Z       Raise the next version.
-  status              Show the hosted gizlet's versions and builds, or list your hosted gizlets.
-  logout              Forget the stored token.
+  login                         Authorize this computer in the browser and store a publish-only token.
+  create SLUG                   Create gizlet.io/<your handle>/SLUG from gizlet.toml and write `hosted` into it.
+  upload [--dist DIR]           Patch versions into .gzl packages locally (zero-copy), upload a dev build, and wait for checks.
+  stable [--tag TAG | --build N] Point the stable channel at any ready build (instant switch or rollback).
+  status                        Show the gizlet's stable pointer, dev release and builds, or list your hosted gizlets.
+  logout                        Forget the stored token.
 
-The project is the current directory unless --project names another. Every
-command that learns the server's next version writes it into gizlet.toml.
+The project is the current directory unless --project names another. Works with both
+hosted gizlets (`hosted = "gizlet.io/<owner>/<slug>"` in gizlet.toml) and GitHub-linked
+gizlets (`--repo github.com/<owner>/<repo>` or detected from `git remote get-url origin`).
 
 GIZLET_API_KEY, a gzk_ key with the publish scope, overrides the stored token.
 GIZLET_SITE, such as https://gizlet.cc, overrides the site. Otherwise the script
@@ -24,12 +24,17 @@ See references/release-local.md. Needs Python 3.11 or newer; standard library on
 """
 
 import argparse
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import http.client
 import json
 import math
 import os
+from pathlib import Path
 import re
+import struct
+import subprocess
 import sys
 import time
 import urllib.error
@@ -37,7 +42,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 import zipfile
-from pathlib import Path
+import zlib
 
 if sys.version_info < (3, 11):
     sys.exit("gizlet-publish.py needs Python 3.11 or newer for tomllib.")
@@ -46,7 +51,7 @@ import tomllib
 
 DEFAULT_SITE = "https://gizlet.io"
 CLIENT_ID = "gizlet-publish"
-USER_AGENT = "gizlet-publish.py/1"
+USER_AGENT = "gizlet-publish.py/2"
 TXT_HOST = "sites.gizlet.io"
 DOH_RESOLVERS = (
     "https://doh.pub/dns-query?name=sites.gizlet.io&type=TXT",
@@ -56,19 +61,35 @@ REGION_LOOKUPS = ("https://api.myip.la/en?json", "https://myip.ipip.net/json")
 PROBE_TIMEOUT = 5
 LOOKUP_TIMEOUT = 3
 API_TIMEOUT = 60
-PART_TIMEOUT = 900
+PART_TIMEOUT = 120
 PART_ATTEMPTS = 5
-RETRYABLE = {408, 425, 429, 500, 502, 503, 504}
+UPLOAD_WORKERS = 3
+RETRY_DELAYS = (2, 4, 8, 16)
+RETRYABLE = frozenset({408, 425, 429, 500, 502, 503, 504})
 WAIT_SECONDS = 600
 POLL_SECONDS = 3
 
-KEY = re.compile(r"gizlet\.io/([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)/([a-z0-9._-]{1,100})")
+EOCD_SIG = 0x06054B50
+CENTRAL_SIG = 0x02014B50
+LOCAL_SIG = 0x04034B50
+MAX_META_BYTES = 4 * 1024 * 1024
+MAX_ZIP_ENTRIES = 20_000
+MAX_CD_BYTES = 8 * 1024 * 1024
+
+OWNER_RE = r"[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?"
+SLUG_RE = r"[a-z0-9._-]{1,100}"
+KEY = re.compile(rf"gizlet\.io/({OWNER_RE})/({SLUG_RE})")
+ANY_KEY = re.compile(rf"(gizlet\.io|github\.com)/({OWNER_RE})/({SLUG_RE})")
+GITHUB_REMOTE = re.compile(
+    r"^(?:https?://github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})(?:\.git)?/?$"
+)
 SLUG = re.compile(r"[A-Za-z0-9._-]{1,100}")
-PLAIN_VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
-DEV_VERSION = re.compile(r"([0-9]+\.[0-9]+\.[0-9]+)-dev\.[0-9]+")
+PLAIN_VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?")
 TABLE_HEADER = re.compile(r"[ \t]*\[\[?[ \t]*[A-Za-z0-9_\"'. \t-]+\]\]?[ \t]*(?:#[^\r\n]*)?\r?\n?")
 VERSION_LINE = re.compile(r"([ \t]*version[ \t]*=[ \t]*)([\"'])([^\"'\r\n]*)\2")
 DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+CHECKSUM_MANIFEST_LINE = re.compile(r"^([0-9a-fA-F]{64})( [ *])manifest\.json(\r?)$")
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
 # What to do about each error code of the publish API, in one line.
 HINTS = {
@@ -79,41 +100,46 @@ HINTS = {
     # Creating a hosted gizlet
     "bad_slug": "Choose a slug of 1 to 100 letters, digits, '.', '-' or '_' (not '.' or '..'), then run create again.",
     "bad_id": "gizlet.toml's id must be a lowercase reverse-DNS id such as io.gizlet.rocket-snail; fix it, then run again.",
-    "bad_version": "Use a plain version X.Y.Z, such as 0.2.0.",
+    "bad_version": "Use a plain release version X.Y.Z without '-' or '+' in gizlet.toml, such as 0.2.0.",
     "unverified": "The account needs a verified email or a linked GitHub, X or Discord sign-in; have the user add one at gizlet.io, then run create again.",
     "exists": "This account already has a hosted gizlet with that slug; choose another slug, or put its key in gizlet.toml as hosted if it is this project.",
     "id_taken": "Another gizlet already uses gizlet.toml's id; choose a new id before the first release, then run create again.",
     "too_many_gizlets": "The account already has 20 hosted gizlets, the limit; the user can delete one in the publish console.",
     # Opening a build
     "bad_toml": "Fix gizlet.toml as the message says (run check-project.py), then upload again.",
-    "id_mismatch": "gizlet.toml's id is not this hosted gizlet's id; restore the id it was created with, or create a new hosted gizlet.",
-    "hosted_mismatch": "gizlet.toml's hosted is not this gizlet's key; correct it to the key shown by status.",
+    "id_mismatch": "gizlet.toml's id is not this gizlet's id; restore the id it was created with, or create a new hosted gizlet.",
+    "hosted_mismatch": "gizlet.toml's hosted does not match this gizlet's key; correct it to the key shown by status.",
     "missing_package": "A [[packages]] entry has no package; build every declared package with ./scripts/dev.sh package, then upload again.",
     "extra_package": "A package matches no [[packages]] entry; declare it in gizlet.toml or leave it out, then upload again.",
-    "missing_file": "A Store file that gizlet.toml names was not sent; add the file or fix its path, then upload again.",
+    "missing_file": "A Store file that gizlet.toml names was not sent and could not be reused; add the file or fix its path, then upload again.",
     "extra_file": "A Store file was sent that gizlet.toml does not name; run upload again.",
     "bad_file": "A file's size or sha256 cannot be right; rebuild the packages, then upload again.",
     "too_many_builds": "This gizlet has opened 50 builds today, the limit; upload again tomorrow.",
     "scope": "This credential cannot do that: run login again, or give GIZLET_API_KEY a key with the publish scope.",
-    "not_owner": "Only the account that created this hosted gizlet can publish it; run logout, then login as that account.",
+    "not_owner": "Only the account that owns this gizlet can publish it; run logout, then login as that account.",
     "not_bound": "Only GitHub Actions of the repository bound in the publish console can upload this way; bind it there, or upload from this computer.",
     # Uploading and submitting
-    "bad_part": "A part did not arrive whole; run upload again.",
+    "bad_part": "A part did not arrive whole or failed checksum verification; run upload again.",
     "unknown_blob": "No open build needs that file any more; run upload again.",
     "incomplete": "Some files did not finish uploading; run upload again.",
+    "packages_not_registered": "Packages were not registered on the build before submit; run upload again.",
+    "packages_already_registered": "This build already registered different packages; run upload again for a new build.",
     "build_expired": "The build was not submitted within 24 hours; run upload again for a new build.",
     "blob_mismatch": "An uploaded file did not match its sha256; run upload again.",
-    # Stable releases and versions
-    "not_promotable": "That build cannot become stable: pick a kept, ready dev build of the next version (see status), or upload a new one.",
-    "stable_in_progress": "A stable release is still being checked; wait for it (status), then run again.",
-    "version_not_higher": "The version must be higher than the next version that status shows.",
+    # Stable pointer
+    "bad_request": "Pass --tag TAG or --build N for a ready release (run status to list them).",
+    "not_promotable": "That release cannot become stable: pick a ready release from status, or upload a new build.",
+    "not_ready": "That release has not finished checking yet; wait for it in status, then run stable again.",
+    "source_not_mirrored": "That release's packages are no longer in storage; upload a fresh build first.",
+    "infected": "That release was quarantined by malware checks and cannot be marked stable.",
+    "repeat_infringer": "This account or repository owner is suspended from publishing.",
     # Publish console only
     "browser_required": "Only the user can do this, in the publish console at gizlet.io/publish or the Launcher's Publish page.",
-    "github_not_linked": "The user links a GitHub sign-in to the account at gizlet.io before binding a repository.",
+    "github_not_linked": "The user links a GitHub sign-in to the account at gizlet.io before managing a GitHub gizlet or binding a repository.",
     "forbidden": "The user's GitHub account needs admin or maintain permission on the repository.",
     "app_not_installed": "The user installs the Gizlet GitHub App on the private repository, then binds it again.",
     "repo_taken": "That repository is bound to another gizlet or is already published from GitHub; choose another one.",
-    "not_found": "No such hosted gizlet for this account; check hosted in gizlet.toml, or run status to list yours.",
+    "not_found": "No such gizlet for this account; check hosted in gizlet.toml or --repo, or run status to list yours.",
 }
 
 
@@ -126,8 +152,9 @@ class Unreachable(Failure):
 
 
 class ApiError(Failure):
-    def __init__(self, status, code, message, body):
+    def __init__(self, status, code, message, body, retry_after=None):
         self.status, self.code, self.message, self.body = status, code, message, body
+        self.retry_after = retry_after
         super().__init__(describe(code, message, status))
 
     def field(self, name):
@@ -152,7 +179,408 @@ def warn(message):
     print(f"warning: {message}", file=sys.stderr)
 
 
+# Zero-copy ZIP version patcher (matches public/static/app/zip-patch.js byte-for-byte).
+
+
+class RawBlob:
+    """An unmodified file on disk exposed via the same streaming range interface as PatchedZip."""
+
+    def __init__(self, path: Path, name: str, relative: str | None = None):
+        self.path = path
+        self.name = name
+        self.relative = relative
+        h = hashlib.sha256()
+        total = 0
+        with path.open("rb") as f:
+            while chunk := f.read(1 << 20):
+                h.update(chunk)
+                total += len(chunk)
+        self.size = total
+        self.sha256 = h.hexdigest()
+
+    def read_range(self, offset: int, length: int) -> bytes:
+        with self.path.open("rb") as f:
+            f.seek(offset)
+            data = f.read(length)
+        if len(data) != length:
+            raise Failure(f"{self.name} changed while uploading; run upload again.")
+        return data
+
+
+def _inflate_raw_capped(comp: bytes, limit: int, label: str) -> bytes:
+    try:
+        dec = zlib.decompressobj(-zlib.MAX_WBITS)
+        out = dec.decompress(comp, limit + 1)
+        if len(out) > limit or dec.unconsumed_tail:
+            raise Failure(f"{label} is too large to read")
+        tail = dec.flush()
+        if len(out) + len(tail) > limit:
+            raise Failure(f"{label} is too large to read")
+        return out + tail
+    except zlib.error as error:
+        raise Failure(f"{label} could not be decompressed ({error})") from None
+
+
+def _build_stored_entry(name: str, data: bytes, template: dict) -> tuple[bytes, Callable[[int], bytes]]:
+    name_bytes = name.encode("utf-8")
+    crc = zlib.crc32(data) & 0xFFFFFFFF
+    local_hdr = struct.pack(
+        "<IHHHHHIIIHH",
+        LOCAL_SIG,
+        20,
+        0,
+        0,
+        template["time"],
+        template["date"],
+        crc,
+        len(data),
+        len(data),
+        len(name_bytes),
+        0,
+    )
+    local = local_hdr + name_bytes + data
+
+    def central(offset: int) -> bytes:
+        hdr = struct.pack(
+            "<IHHHHHHIIIHHHHHII",
+            CENTRAL_SIG,
+            template["made_by"],
+            20,
+            0,
+            0,
+            template["time"],
+            template["date"],
+            crc,
+            len(data),
+            len(data),
+            len(name_bytes),
+            0,
+            0,
+            0,
+            0,
+            template["external"],
+            offset,
+        )
+        return hdr + name_bytes
+
+    return local, central
+
+
+class PatchedZip:
+    """Zero-copy virtual `.gzl` archive with `manifest.json`'s `version` and `CHECKSUMS` updated.
+
+    Reads only EOCD, Central Directory, `manifest.json`, and `CHECKSUMS`. All unchanged entries
+    remain raw byte slices of the original file (preserving Unix 0o755 modes, timestamps,
+    compressed streams, and data descriptors), coalesced into contiguous spans. Thread-safe for
+    concurrent part uploads via `read_range(offset, length)`.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        name: str,
+        size: int,
+        sha256: str,
+        manifest: dict,
+        patched: bool,
+        segments: list[tuple[str, int, int]],
+        tail: bytes,
+    ):
+        self.path = path
+        self.name = name
+        self.size = size
+        self.sha256 = sha256
+        self.manifest = manifest
+        self.patched = patched
+        self._segments = segments
+        self._tail = tail
+
+    @classmethod
+    def open(cls, path: Path, target_version: str) -> "PatchedZip":
+        name = path.name
+        with path.open("rb") as f:
+            file_size = os.fstat(f.fileno()).st_size
+            if file_size < 22:
+                raise Failure(f"{name}: not a ZIP archive")
+            tail_len = min(file_size, 65_557)
+            f.seek(file_size - tail_len)
+            tail_bytes = f.read(tail_len)
+
+            eocd_pos = -1
+            for i in range(len(tail_bytes) - 22, -1, -1):
+                if (
+                    struct.unpack_from("<I", tail_bytes, i)[0] == EOCD_SIG
+                    and i + 22 + struct.unpack_from("<H", tail_bytes, i + 20)[0] == len(tail_bytes)
+                ):
+                    eocd_pos = i
+                    break
+            if eocd_pos < 0:
+                raise Failure(f"{name}: not a ZIP archive")
+
+            disk, cd_disk, count_disk, count, dir_size, dir_offset = struct.unpack_from("<HHHHII", tail_bytes, eocd_pos + 4)
+            if disk != 0 or cd_disk != 0 or count_disk != count:
+                raise Failure(f"{name}: spans several disks")
+            if count == 0xFFFF or dir_size == 0xFFFFFFFF or dir_offset == 0xFFFFFFFF:
+                raise Failure(f"{name}: uses ZIP64, which is not supported")
+            eocd_abs = file_size - tail_len + eocd_pos
+            if count > MAX_ZIP_ENTRIES:
+                raise Failure(f"{name}: has more than {MAX_ZIP_ENTRIES} files")
+            if dir_size > MAX_CD_BYTES or dir_offset + dir_size > eocd_abs:
+                raise Failure(f"{name}: has a damaged central directory")
+
+            f.seek(dir_offset)
+            cd = f.read(dir_size)
+            if len(cd) != dir_size:
+                raise Failure(f"{name}: has a damaged central directory")
+
+            entries = []
+            p = 0
+            for _ in range(count):
+                if p + 46 > len(cd) or struct.unpack_from("<I", cd, p)[0] != CENTRAL_SIG:
+                    raise Failure(f"{name}: has a damaged central directory")
+                (
+                    made_by,
+                    _ver_need,
+                    flags,
+                    method,
+                    mtime,
+                    mdate,
+                    crc,
+                    compressed,
+                    uncompressed,
+                    name_len,
+                    extra_len,
+                    comment_len,
+                    _disk_start,
+                    _internal,
+                    external,
+                    offset,
+                ) = struct.unpack_from("<HHHHHHIIIHHHHHII", cd, p + 4)
+                end = p + 46 + name_len + extra_len + comment_len
+                if end > len(cd):
+                    raise Failure(f"{name}: has a damaged central directory")
+                if compressed == 0xFFFFFFFF or uncompressed == 0xFFFFFFFF or offset == 0xFFFFFFFF:
+                    raise Failure(f"{name}: uses ZIP64, which is not supported")
+                if offset >= dir_offset:
+                    raise Failure(f"{name}: has a damaged central directory")
+                entry_name = cd[p + 46 : p + 46 + name_len].decode("utf-8", "replace")
+                entries.append({
+                    "name": entry_name,
+                    "record": cd[p:end],
+                    "made_by": made_by,
+                    "flags": flags,
+                    "method": method,
+                    "time": mtime,
+                    "date": mdate,
+                    "crc": crc,
+                    "compressed": compressed,
+                    "size": uncompressed,
+                    "offset": offset,
+                    "external": external,
+                })
+                p = end
+
+            manifest_matches = [e for e in entries if e["name"] == "manifest.json"]
+            checksums_matches = [e for e in entries if e["name"] == "CHECKSUMS"]
+            if len(manifest_matches) != 1:
+                raise Failure(f"{name}: " + ("has no manifest.json at its root" if not manifest_matches else "has manifest.json twice"))
+            if len(checksums_matches) != 1:
+                raise Failure(f"{name}: " + ("has no CHECKSUMS at its root" if not checksums_matches else "has CHECKSUMS twice"))
+            manifest_entry = manifest_matches[0]
+            checksums_entry = checksums_matches[0]
+
+            def read_meta(entry: dict) -> bytes:
+                ename = entry["name"]
+                if entry["flags"] & 1:
+                    raise Failure(f"{name}: has an encrypted {ename}")
+                if entry["compressed"] > MAX_META_BYTES or entry["size"] > MAX_META_BYTES:
+                    raise Failure(f"{name}: has a {ename} too large to read")
+                f.seek(entry["offset"])
+                lfh = f.read(30)
+                if len(lfh) < 30 or struct.unpack_from("<I", lfh, 0)[0] != LOCAL_SIG:
+                    raise Failure(f"{name}: has a damaged entry for {ename}")
+                lname_len, lextra_len = struct.unpack_from("<HH", lfh, 26)
+                f.seek(entry["offset"] + 30 + lname_len + lextra_len)
+                comp = f.read(entry["compressed"])
+                if len(comp) != entry["compressed"]:
+                    raise Failure(f"{name}: has a damaged entry for {ename}")
+                if entry["method"] == 0:
+                    out = comp
+                elif entry["method"] == 8:
+                    out = _inflate_raw_capped(comp, MAX_META_BYTES, f"{name}: {ename}")
+                else:
+                    raise Failure(f"{name}: compresses {ename} with an unsupported method")
+                if len(out) != entry["size"] or (zlib.crc32(out) & 0xFFFFFFFF) != entry["crc"]:
+                    raise Failure(f"{name}: has a damaged {ename}")
+                return out
+
+            try:
+                manifest = json.loads(read_meta(manifest_entry).decode("utf-8"))
+                if not isinstance(manifest, dict):
+                    raise ValueError("not an object")
+            except (UnicodeDecodeError, ValueError):
+                raise Failure(f"{name}: has a manifest.json that is not a JSON object") from None
+
+            if manifest.get("version") == target_version:
+                segments = [("file", 0, file_size)]
+                tail_buf = b""
+                total_size = file_size
+                patched = False
+            else:
+                manifest["version"] = target_version
+                manifest_bytes = (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+                manifest_sum = hashlib.sha256(manifest_bytes).hexdigest()
+
+                try:
+                    checksums_text = read_meta(checksums_entry).decode("utf-8")
+                except UnicodeDecodeError:
+                    raise Failure(f"{name}: has a CHECKSUMS that is not UTF-8") from None
+
+                replaced = 0
+                out_lines = []
+                for line in checksums_text.split("\n"):
+                    m = CHECKSUM_MANIFEST_LINE.match(line)
+                    if m:
+                        replaced += 1
+                        out_lines.append(f"{manifest_sum}{m.group(2)}manifest.json{m.group(3)}")
+                    else:
+                        out_lines.append(line)
+                if replaced != 1:
+                    raise Failure(f"{name}: has a CHECKSUMS without exactly one line for manifest.json")
+                checksums_bytes = "\n".join(out_lines).encode("utf-8")
+
+                all_by_offset = sorted(entries, key=lambda e: e["offset"])
+                next_start: dict[int, int] = {}
+                for idx, curr in enumerate(all_by_offset):
+                    nxt = all_by_offset[idx + 1]["offset"] if idx + 1 < len(all_by_offset) else dir_offset
+                    if nxt <= curr["offset"]:
+                        raise Failure(f"{name}: has overlapping or duplicate entry offsets")
+                    next_start[id(curr)] = nxt
+
+                segments = []
+
+                def push_file_range(off: int, length: int) -> None:
+                    if length <= 0:
+                        return
+                    if segments and segments[-1][0] == "file" and segments[-1][1] + segments[-1][2] == off:
+                        prev_kind, prev_off, prev_len = segments[-1]
+                        segments[-1] = (prev_kind, prev_off, prev_len + length)
+                    else:
+                        segments.append(("file", off, length))
+
+                pos = 0
+                if all_by_offset and all_by_offset[0]["offset"] > 0:
+                    push_file_range(0, all_by_offset[0]["offset"])
+                    pos = all_by_offset[0]["offset"]
+
+                new_offset: dict[int, int] = {}
+                for e in all_by_offset:
+                    if e is manifest_entry or e is checksums_entry:
+                        continue
+                    span_len = next_start[id(e)] - e["offset"]
+                    if span_len < 30:
+                        raise Failure(f"{name}: has a damaged entry for {e['name']}")
+                    new_offset[id(e)] = pos
+                    push_file_range(e["offset"], span_len)
+                    pos += span_len
+
+                m_local, m_central = _build_stored_entry("manifest.json", manifest_bytes, manifest_entry)
+                c_local, c_central = _build_stored_entry("CHECKSUMS", checksums_bytes, checksums_entry)
+
+                m_offset = pos
+                pos += len(m_local)
+                c_offset = pos
+                pos += len(c_local)
+
+                dir_start = pos
+                records = []
+                for e in entries:
+                    if e is manifest_entry:
+                        records.append(m_central(m_offset))
+                    elif e is checksums_entry:
+                        records.append(c_central(c_offset))
+                    else:
+                        rec = bytearray(e["record"])
+                        struct.pack_into("<I", rec, 42, new_offset[id(e)])
+                        records.append(bytes(rec))
+                new_dir_size = sum(len(r) for r in records)
+                eocd = struct.pack(
+                    "<IHHHHIIH",
+                    EOCD_SIG,
+                    0,
+                    0,
+                    len(entries),
+                    len(entries),
+                    new_dir_size,
+                    dir_start,
+                    0,
+                )
+                total_size = dir_start + new_dir_size + len(eocd)
+                if total_size > 0xFFFFFFFF:
+                    raise Failure(f"{name}: would need ZIP64, which is not supported")
+                tail_buf = b"".join([m_local, c_local, *records, eocd])
+                segments.append(("mem", 0, len(tail_buf)))
+                patched = True
+
+            # Stream the virtual archive once to compute its final SHA-256 without loading it whole.
+            h = hashlib.sha256()
+            for kind, seg_off, seg_len in segments:
+                if kind == "file":
+                    f.seek(seg_off)
+                    rem = seg_len
+                    while rem > 0:
+                        chunk = f.read(min(1 << 20, rem))
+                        if not chunk:
+                            raise Failure(f"{name} changed while hashing; run upload again.")
+                        h.update(chunk)
+                        rem -= len(chunk)
+                else:
+                    h.update(tail_buf[seg_off : seg_off + seg_len])
+            digest = h.hexdigest()
+
+        return cls(path, name, total_size, digest, manifest, patched, segments, tail_buf)
+
+    def read_range(self, offset: int, length: int) -> bytes:
+        if offset < 0 or length < 0 or offset + length > self.size:
+            raise Failure(f"{self.name}: requested range [{offset}, {offset + length}) exceeds size {self.size}")
+        if length == 0:
+            return b""
+        out = bytearray()
+        want_start = offset
+        want_end = offset + length
+        cursor = 0
+        file_obj = None
+        try:
+            for kind, seg_off, seg_len in self._segments:
+                seg_start = cursor
+                seg_end = cursor + seg_len
+                cursor = seg_end
+                if seg_end <= want_start:
+                    continue
+                if seg_start >= want_end:
+                    break
+                take_start = max(want_start, seg_start) - seg_start
+                take_len = min(want_end, seg_end) - max(want_start, seg_start)
+                if kind == "file":
+                    if file_obj is None:
+                        file_obj = self.path.open("rb")
+                    file_obj.seek(seg_off + take_start)
+                    data = file_obj.read(take_len)
+                    if len(data) != take_len:
+                        raise Failure(f"{self.name} changed while uploading; run upload again.")
+                    out.extend(data)
+                else:
+                    out.extend(self._tail[seg_off + take_start : seg_off + take_start + take_len])
+        finally:
+            if file_obj is not None:
+                file_obj.close()
+        if len(out) != length:
+            raise Failure(f"{self.name} read short ({len(out)} of {length} bytes); run upload again.")
+        return bytes(out)
+
+
 # Settings in publish.json: the token, the chosen site, and a pending login.
+
 
 def config_path():
     if os.name == "nt":
@@ -188,12 +616,25 @@ def save_config(config):
 
 # HTTP
 
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 
 
 OPENER = urllib.request.build_opener(NoRedirect)
+
+
+def _retry_after_header(headers) -> float | None:
+    if not headers:
+        return None
+    val = headers.get("Retry-After")
+    if not val:
+        return None
+    try:
+        return min(max(float(val), 0.0), 60.0)
+    except ValueError:
+        return None
 
 
 def fetch(method, url, *, body=None, data=None, headers=None, timeout=API_TIMEOUT, gizlet=True):
@@ -205,6 +646,8 @@ def fetch(method, url, *, body=None, data=None, headers=None, timeout=API_TIMEOU
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         sent["Content-Type"] = "application/json"
+    if data is not None and "Content-Length" not in sent:
+        sent["Content-Length"] = str(len(data))
     request = urllib.request.Request(url, data=data, method=method, headers=sent)
     try:
         with OPENER.open(request, timeout=timeout) as response:
@@ -214,7 +657,9 @@ def fetch(method, url, *, body=None, data=None, headers=None, timeout=API_TIMEOU
             raw = error.read()
         except (OSError, http.client.HTTPException):
             raw = b""
-        raise api_error(error.code, raw) from None
+        finally:
+            error.close()
+        raise api_error(error.code, raw, retry_after=_retry_after_header(error.headers)) from None
     except urllib.error.URLError as error:
         raise Unreachable(str(error.reason)) from None
     except (OSError, http.client.HTTPException) as error:
@@ -228,7 +673,7 @@ def parse_json(raw):
         return None
 
 
-def api_error(status, raw):
+def api_error(status, raw, retry_after=None):
     body = parse_json(raw)
     code, message = None, ""
     if isinstance(body, dict):
@@ -239,10 +684,11 @@ def api_error(status, raw):
             code, message = error, body.get("error_description") or ""
     elif raw:
         message = raw[:200].decode("utf-8", "replace").strip()
-    return ApiError(status, code, message, body if isinstance(body, dict) else {})
+    return ApiError(status, code, message, body if isinstance(body, dict) else {}, retry_after=retry_after)
 
 
 # Choosing the site: GIZLET_SITE, the remembered site, gizlet.io, or a mirror.
+
 
 def normalize_site(value, allow_http):
     value = value.strip().rstrip("/")
@@ -285,21 +731,22 @@ def txt_text(record):
         if close < 0:
             return None
         text += rest[1:close]
-        rest = rest[close + 1:].lstrip()
+        rest = rest[close + 1 :].lstrip()
     return text if not rest else None
 
 
 def valid_domain(domain):
     labels = domain.split(".")
-    return (len(domain) <= 253 and len(labels) > 1 and all(DOMAIN_LABEL.fullmatch(label) for label in labels)
-            and re.search(r"[a-z]", labels[-1]) is not None)
+    return (
+        len(domain) <= 253
+        and len(labels) > 1
+        and all(DOMAIN_LABEL.fullmatch(label) for label in labels)
+        and re.search(r"[a-z]", labels[-1]) is not None
+    )
 
 
 def parse_mirrors(text):
-    """`code: domain` pairs separated by commas, semicolons or newlines, as the Launchers read them.
-
-    Maps each lowercase two-letter region to its mirror domain; an empty domain means gizlet.io.
-    """
+    """`code: domain` pairs separated by commas, semicolons or newlines, as the Launchers read them."""
     table = {}
     for entry in re.split(r"[,;\r\n]", text):
         entry = entry.strip()
@@ -320,9 +767,13 @@ def parse_doh(raw):
     response = parse_json(raw)
     if not isinstance(response, dict) or response.get("Status") != 0 or response.get("TC"):
         return None
-    answers = [answer for answer in response.get("Answer") or []
-               if isinstance(answer, dict) and answer.get("type") == 16
-               and str(answer.get("name", "")).rstrip(".").lower() == TXT_HOST]
+    answers = [
+        answer
+        for answer in response.get("Answer") or []
+        if isinstance(answer, dict)
+        and answer.get("type") == 16
+        and str(answer.get("name", "")).rstrip(".").lower() == TXT_HOST
+    ]
     if len(answers) != 1:
         return None
     text = txt_text(str(answers[0].get("data", "")))
@@ -379,8 +830,10 @@ def discover_site():
     print(f"{DEFAULT_SITE} did not answer within {PROBE_TIMEOUT} s; looking up its mirrors.", file=sys.stderr)
     table = mirror_table()
     if table is None:
-        raise Failure(f"Cannot reach {DEFAULT_SITE} or read its mirror list ({TXT_HOST} over DNS-over-HTTPS); "
-                      "check the connection, or set GIZLET_SITE to a Gizlet site such as https://gizlet.cc.")
+        raise Failure(
+            f"Cannot reach {DEFAULT_SITE} or read its mirror list ({TXT_HOST} over DNS-over-HTTPS); "
+            "check the connection, or set GIZLET_SITE to a Gizlet site such as https://gizlet.cc."
+        )
     region = detect_region()
     candidates = [table[region]] if region and table.get(region) else []
     candidates += sorted({host for host in table.values() if host and host != "gizlet.io"} - set(candidates))
@@ -404,7 +857,8 @@ def resolve_site(config):
     return discover_site(), "discovered"
 
 
-# gizlet.toml
+# gizlet.toml & repo key resolution
+
 
 def top_level(lines):
     """Returns (index of the first table header, indices of lines that start outside strings and arrays)."""
@@ -448,6 +902,40 @@ def scan(line, quote, depth):
     return quote, depth
 
 
+def parse_gizlet_key(raw: str) -> str:
+    value = raw.strip().lower()
+    match = ANY_KEY.fullmatch(value)
+    if not match or match.group(3) in (".", ".."):
+        raise Failure(
+            f"Repository key {raw!r} is not gizlet.io/<owner>/<slug> or github.com/<owner>/<repo>; fix --repo or hosted in gizlet.toml."
+        )
+    return value
+
+
+def detect_github_key(root: Path) -> str | None:
+    try:
+        res = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    m = GITHUB_REMOTE.match(res.stdout.strip())
+    if not m:
+        return None
+    owner, repo = m.group(1).lower(), m.group(2).lower()
+    if repo in (".", ".."):
+        return None
+    candidate = f"github.com/{owner}/{repo}"
+    return candidate if ANY_KEY.fullmatch(candidate) else None
+
+
 class Project:
     def __init__(self, root):
         self.root = root.resolve()
@@ -462,15 +950,27 @@ class Project:
         except tomllib.TOMLDecodeError as error:
             raise Failure(f"gizlet.toml does not parse: {error}; fix it, then run again.") from None
 
-    def key(self):
-        """The hosted key with its owner and slug, or a Failure that says what to do."""
+    def key(self, repo_override: str | None = None, *, required: bool = True) -> str | None:
+        """Resolves `gizlet.io/<owner>/<slug>` or `github.com/<owner>/<repo>` from --repo, gizlet.toml `hosted`, or git origin."""
+        if repo_override:
+            return parse_gizlet_key(repo_override)
         hosted = self.spec.get("hosted")
-        if hosted is None:
-            raise Failure("gizlet.toml has no hosted key; run create SLUG first (the route is chosen as references/release.md describes).")
-        match = KEY.fullmatch(hosted) if isinstance(hosted, str) else None
-        if not match or match.group(2) in (".", ".."):
-            raise Failure(f"hosted = {hosted!r} in gizlet.toml is not gizlet.io/<owner>/<slug> in lower case; fix it (status lists your hosted gizlets).")
-        return hosted, match.group(1), match.group(2)
+        if hosted is not None:
+            match = KEY.fullmatch(hosted) if isinstance(hosted, str) else None
+            if not match or match.group(2) in (".", ".."):
+                raise Failure(
+                    f"hosted = {hosted!r} in gizlet.toml is not gizlet.io/<owner>/<slug> in lower case; fix it (status lists your hosted gizlets)."
+                )
+            return hosted
+        detected = detect_github_key(self.root)
+        if detected:
+            return detected
+        if not required:
+            return None
+        raise Failure(
+            "gizlet.toml has no hosted key and no GitHub origin remote was found; "
+            "run `create SLUG` for a hosted gizlet, or pass `--repo github.com/<owner>/<repo>` for a GitHub gizlet."
+        )
 
     def write(self, text, expected):
         try:
@@ -497,36 +997,11 @@ class Project:
         if not self.write("".join(lines), {**self.spec, "hosted": key}):
             raise Failure(f'Could not add hosted to gizlet.toml; add the line hosted = "{key}" before its first table by hand.')
 
-    def sync_version(self, version):
-        """Writes the server's next version into gizlet.toml's version."""
-        if not isinstance(version, str) or not PLAIN_VERSION.fullmatch(version) or self.spec.get("version") == version:
-            return
-        old = self.spec.get("version")
-        lines = self.text.splitlines(keepends=True)
-        end, starts = top_level(lines)
-        for i in sorted(starts):
-            match = VERSION_LINE.match(lines[i]) if i < end else None
-            if match:
-                quote = match.group(2)
-                lines[i] = f"{match.group(1)}{quote}{version}{quote}{lines[i][match.end():]}"
-                break
-        if self.write("".join(lines), {**self.spec, "version": version}):
-            print(f"gizlet.toml: version {old} -> {version}, the server's next version.")
-        else:
-            warn(f'set version = "{version}" in gizlet.toml by hand; it is the server\'s next version.')
-
 
 def canonical(path):
     return isinstance(path, str) and not path.startswith("/") and "\\" not in path and all(
-        part not in ("", ".", "..") for part in path.split("/"))
-
-
-def sha256_of(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as file:
-        for chunk in iter(lambda: file.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        part not in ("", ".", "..") for part in path.split("/")
+    )
 
 
 def human(size):
@@ -538,6 +1013,7 @@ def human(size):
 
 
 # The session: settings, site, credential and API calls.
+
 
 class Session:
     def __init__(self, args):
@@ -563,7 +1039,9 @@ class Session:
             return key
         token = self.config.get("token")
         if not isinstance(token, str) or not token:
-            raise Failure("Not signed in; run login and have the user click Allow in the browser, or set GIZLET_API_KEY to a key with the publish scope.")
+            raise Failure(
+                "Not signed in; run login and have the user click Allow in the browser, or set GIZLET_API_KEY to a key with the publish scope."
+            )
         return token
 
     def project(self, required=True):
@@ -572,8 +1050,12 @@ class Session:
             return None
         return Project(root)
 
-    def call(self, method, path, *, body=None, data=None, auth=True, timeout=API_TIMEOUT, content_type=None):
-        headers = {"Authorization": f"Bearer {self.token()}"} if auth else {}
+    def call(self, method, path, *, body=None, data=None, auth=True, bearer=None, timeout=API_TIMEOUT, content_type=None):
+        headers = {}
+        if bearer is not None:
+            headers["Authorization"] = f"Bearer {bearer}"
+        elif auth:
+            headers["Authorization"] = f"Bearer {self.token()}"
         if content_type:
             headers["Content-Type"] = content_type
         site = self.site
@@ -581,7 +1063,9 @@ class Session:
             return fetch(method, site + path, body=body, data=data, headers=headers, timeout=timeout)
         except Unreachable as error:
             if self.site_source != "remembered" or self.rediscovered:
-                raise Unreachable(f"Cannot reach {site} ({error}); check the connection, or set GIZLET_SITE to another Gizlet site such as https://gizlet.cc.") from None
+                raise Unreachable(
+                    f"Cannot reach {site} ({error}); check the connection, or set GIZLET_SITE to another Gizlet site such as https://gizlet.cc."
+                ) from None
         # The remembered site stopped answering: choose again once.
         self.rediscovered = True
         self.config.pop("site", None)
@@ -589,10 +1073,10 @@ class Session:
         if self.site == site:
             raise Unreachable(f"Cannot reach {site}; check the connection, or set GIZLET_SITE to another Gizlet site.")
         print(f"{site} did not answer; switched to {self.site}.", file=sys.stderr)
-        return self.call(method, path, body=body, data=data, auth=auth, timeout=timeout, content_type=content_type)
+        return self.call(method, path, body=body, data=data, auth=auth, bearer=bearer, timeout=timeout, content_type=content_type)
 
-    def json(self, method, path, body=None, auth=True):
-        _, raw = self.call(method, path, body=body, auth=auth)
+    def json(self, method, path, body=None, auth=True, bearer=None):
+        _, raw = self.call(method, path, body=body, auth=auth, bearer=bearer)
         answer = parse_json(raw)
         if answer is None:
             answer = {}
@@ -604,11 +1088,12 @@ class Session:
         return f"{self.site}/{path}"
 
 
-def hosted_path(owner, slug):
-    return f"/api/v1/gizlets/gizlet.io/{owner}/{slug}"
+def gizlet_path(key: str) -> str:
+    return f"/api/v1/gizlets/{key}"
 
 
-# login
+# login / logout
+
 
 def open_browser(url):
     try:
@@ -623,8 +1108,12 @@ def cmd_login(session, args):
     site = session.site
     pending = session.config.get("pending")
     now = time.time()
-    if (isinstance(pending, dict) and pending.get("site") == site and pending.get("client") == CLIENT_ID
-            and float(pending.get("expires_at") or 0) > now + 15):
+    if (
+        isinstance(pending, dict)
+        and pending.get("site") == site
+        and pending.get("client") == CLIENT_ID
+        and float(pending.get("expires_at") or 0) > now + 15
+    ):
         print("Resuming the authorization started earlier.")
         opened = False
     else:
@@ -653,8 +1142,11 @@ def cmd_login(session, args):
     interval = max(1, int(pending["interval"]))
     while time.time() < pending["expires_at"]:
         time.sleep(interval)
-        body = {"grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-                "device_code": pending["device_code"], "client_id": CLIENT_ID}
+        body = {
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "device_code": pending["device_code"],
+            "client_id": CLIENT_ID,
+        }
         try:
             answer = session.json("POST", "/api/v1/auth/device/token", body, auth=False)
             error = answer.get("error") if not answer.get("access_token") else None
@@ -698,6 +1190,7 @@ def cmd_logout(session, args):
 
 # create
 
+
 def adopt(session, project, key_of):
     """Links gizlet.toml to the caller's hosted gizlet with the same id, if there is one."""
     listing = session.json("GET", "/api/v1/hosted")
@@ -705,7 +1198,6 @@ def adopt(session, project, key_of):
         if isinstance(gizlet, dict) and gizlet.get("id") == project.spec.get("id") and KEY.fullmatch(str(gizlet.get("repo"))):
             project.set_hosted(gizlet["repo"])
             print(f"{gizlet['repo']} already exists for {project.spec.get('id')} ({key_of}); gizlet.toml now has hosted = \"{gizlet['repo']}\".")
-            project.sync_version(gizlet.get("version"))
             return True
     return False
 
@@ -723,7 +1215,7 @@ def cmd_create(session, args):
     if isinstance(version, str) and PLAIN_VERSION.fullmatch(version):
         body["version"] = version
     else:
-        print(f"gizlet.toml's version {version!r} is not X.Y.Z, so the hosted gizlet starts at 0.1.0.")
+        print(f"gizlet.toml's version {version!r} is not a plain X.Y.Z version; fix version in gizlet.toml before uploading.")
     session.token()
     try:
         state = session.json("POST", "/api/v1/hosted", body)
@@ -736,30 +1228,44 @@ def cmd_create(session, args):
         raise Failure(f"{session.site} created the gizlet but answered no key; run status to find it and add hosted to gizlet.toml.")
     project.set_hosted(key)
     print(f"Created {key}. gizlet.toml now has hosted = \"{key}\"; commit it.")
-    project.sync_version(state.get("version"))
     if state.get("share_url"):
         print(f"Share page: {state['share_url']}")
     print("Next: build every package, then run upload.")
     return 0
 
 
-# upload
-
-def store_file(root, relative):
-    if not canonical(relative):
-        raise Failure(f"gizlet.toml names {relative!r}, which is not a path inside the project; fix it.")
-    path = root / relative
-    if not path.is_file():
-        raise Failure(f"gizlet.toml names {relative}, which is not a file in {root}; add it or fix the path.")
-    return {"path": path, "name": relative, "relative": relative, "size": path.stat().st_size, "sha256": sha256_of(path)}
+# upload (4-step protocol with zero-copy ZIP patching & 16 MiB x 3 concurrent part uploads)
 
 
-def read_manifest(path):
+def prepare_art(project: Project, art_paths: list[str], reusable: set[str], *, reuse_art: bool) -> tuple[list[dict], dict[str, RawBlob]]:
+    entries: list[dict] = []
+    blobs: dict[str, RawBlob] = {}
+    for relative in art_paths:
+        if not canonical(relative):
+            raise Failure(f"gizlet.toml names {relative!r}, which is not a path inside the project; fix it.")
+        path = project.root / relative
+        if reuse_art and relative in reusable:
+            entries.append({"path": relative, "reuse": True})
+            continue
+        if path.is_file():
+            blob = RawBlob(path, relative, relative=relative)
+            entries.append({"path": relative, "size": blob.size, "sha256": blob.sha256})
+            blobs.setdefault(blob.sha256, blob)
+            continue
+        if relative in reusable:
+            print(f"Store file {relative}: not on disk, reusing from previous release.")
+            entries.append({"path": relative, "reuse": True})
+            continue
+        raise Failure(f"gizlet.toml names {relative}, which is not a file in {project.root} (and not in the previous release); add it or fix the path.")
+    return entries, blobs
+
+
+def read_manifest(path: Path):
     with zipfile.ZipFile(path) as archive:
         return json.loads(archive.read("manifest.json"))
 
 
-def choose_packages(project, dist, declared):
+def choose_package_paths(project: Project, dist: Path, declared: list) -> list[dict]:
     if not dist.is_dir():
         raise Failure(f"{dist} does not exist; build the packages with ./scripts/dev.sh package, or pass --dist DIR.")
     newest = {}
@@ -789,60 +1295,103 @@ def choose_packages(project, dist, declared):
     for target, tier in wanted:
         path = newest[(target, tier)][1]
         print(f"Package {target} {tier}: {path.name}")
-        chosen.append({"path": path, "name": path.name, "target": target, "tier": tier,
-                       "size": path.stat().st_size, "sha256": sha256_of(path)})
+        chosen.append({"path": path, "target": target, "tier": tier})
     return chosen
 
 
-def put_part(session, path, data, label):
+def put_part(site: str, path: str, data: bytes, upload_token: str, label: str):
+    headers = {
+        "Authorization": f"Bearer {upload_token}",
+        "Content-Type": "application/octet-stream",
+        "Content-Length": str(len(data)),
+    }
+    url = site + path
     for attempt in range(1, PART_ATTEMPTS + 1):
         try:
-            session.call("PUT", path, data=data, content_type="application/octet-stream", timeout=PART_TIMEOUT)
+            fetch("PUT", url, data=data, headers=headers, timeout=PART_TIMEOUT)
             return
         except ApiError as error:
             if error.status not in RETRYABLE or attempt == PART_ATTEMPTS:
                 raise
+            delay = error.retry_after if error.retry_after is not None else RETRY_DELAYS[min(attempt - 1, len(RETRY_DELAYS) - 1)]
             reason = f"HTTP {error.status}"
         except Unreachable as error:
             if attempt == PART_ATTEMPTS:
                 raise
+            delay = RETRY_DELAYS[min(attempt - 1, len(RETRY_DELAYS) - 1)]
             reason = str(error)
-        delay = 2 * attempt
-        print(f"  {label} failed ({reason}); retrying in {delay} s.", file=sys.stderr)
+        print(f"  {label} failed ({reason}); retrying in {delay:g} s.", file=sys.stderr)
         time.sleep(delay)
 
 
-def send(session, base, missing, blobs, part_size):
-    for item in missing:
-        sha = item.get("sha256") if isinstance(item, dict) else item
+def normalize_missing(items, blobs: dict, part_size: int) -> list[dict]:
+    out = []
+    seen = set()
+    for item in items or []:
+        if isinstance(item, dict):
+            sha = str(item.get("sha256") or "").lower()
+            parts = int(item.get("parts") or 0)
+            size = item.get("size")
+        else:
+            sha = str(item or "").lower()
+            parts = 0
+            size = None
+        if not SHA256_RE.fullmatch(sha) or sha in seen:
+            continue
+        seen.add(sha)
         blob = blobs.get(sha)
         if blob is None:
-            raise Failure(f"{session.site} asked for {sha}, which is not part of this upload; run upload again.")
-        size = blob["size"]
-        parts = int(item.get("parts") or 0) if isinstance(item, dict) else 0
-        parts = parts or max(1, math.ceil(size / part_size))
-        print(f"Uploading {blob['name']} ({human(size)}, {parts} part{'s' if parts != 1 else ''}).")
+            raise Failure(f"The Store asked for {sha}, which is not part of this upload; run upload again.")
+        if size is not None and int(size) != blob.size:
+            raise Failure(f"The Store expects {blob.name} as {size} bytes, but it is {blob.size} bytes.")
+        parts = parts or max(1, math.ceil(blob.size / part_size))
+        out.append({"sha256": sha, "size": blob.size, "parts": parts, "blob": blob})
+    return out
+
+
+def send_blobs(site: str, base: str, build: int, upload_token: str, missing_items, blobs: dict, part_size: int):
+    items = normalize_missing(missing_items, blobs, part_size)
+    if not items:
+        return 0
+    tasks = []
+    for item in items:
+        blob = item["blob"]
+        parts = item["parts"]
+        print(f"Uploading {blob.name} ({human(blob.size)}, {parts} part{'s' if parts != 1 else ''}).")
         for part in range(1, parts + 1):
             offset = (part - 1) * part_size
-            length = max(0, min(part_size, size - offset))
-            with blob["path"].open("rb") as file:
-                file.seek(offset)
-                data = file.read(length)
-            if len(data) != length:
-                raise Failure(f"{blob['name']} changed while uploading; run upload again.")
-            put_part(session, f"{base}/blobs/{sha}/{part}", data, f"{blob['name']} part {part}/{parts}")
+            length = max(0, min(part_size, blob.size - offset))
+            tasks.append((item["sha256"], part, parts, blob, offset, length))
+
+    def upload_one(task):
+        sha, part, total, blob, offset, length = task
+        chunk = blob.read_range(offset, length)
+        put_part(site, f"{base}/builds/{build}/blobs/{sha}/{part}", chunk, upload_token, f"{blob.name} part {part}/{total}")
+        return length
+
+    sent = 0
+    workers = min(UPLOAD_WORKERS, len(tasks))
+    if workers <= 1:
+        for task in tasks:
+            sent += upload_one(task)
+        return sent
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(upload_one, task) for task in tasks]
+        for future in as_completed(futures):
+            sent += future.result()
+    return sent
 
 
-def submit(session, base, build, blobs, part_size):
+def submit_build(session: Session, site: str, base: str, build: int, upload_token: str, blobs: dict, part_size: int):
     for attempt in (1, 2):
         try:
-            return session.json("POST", f"{base}/builds/{build}/submit", {})
+            return session.json("POST", f"{base}/builds/{build}/submit", {}, bearer=upload_token)
         except ApiError as error:
             if error.code != "incomplete" or attempt == 2:
                 raise
             left = error.field("missing") or []
-            print(f"{session.site} is still missing {len(left)} file(s); sending them again.", file=sys.stderr)
-            send(session, base, left, blobs, part_size)
+            print(f"{site} is still missing {len(left)} file(s); sending them again.", file=sys.stderr)
+            send_blobs(site, base, build, upload_token, left, blobs, part_size)
     raise AssertionError("unreachable")
 
 
@@ -853,12 +1402,12 @@ def find_build(state, tag):
     return None
 
 
-def wait_for(session, base, tag):
-    """Polls the builds until tag is ready or failed, for at most WAIT_SECONDS."""
+def wait_for(session: Session, base: str, tag: str):
+    """Polls GET .../manage until tag is ready or failed, for at most WAIT_SECONDS."""
     deadline = time.monotonic() + WAIT_SECONDS
     shown = None
     while True:
-        state = session.json("GET", f"{base}/builds")
+        state = session.json("GET", f"{base}/manage")
         build = find_build(state, tag)
         status = build.get("status") if build else "not listed yet"
         if status != shown:
@@ -885,42 +1434,78 @@ def require_ready(build, tag):
     raise Failure(f"{tag} is still {status or 'not listed'} after {WAIT_SECONDS // 60} minutes; run status later to see the result.")
 
 
-def print_links(session, state):
+def print_links(session: Session, state: dict):
     if state.get("share_url"):
         print(f"Share page: {state['share_url']}")
     if state.get("short_link"):
         print(f"Short link: {session.link(state['short_link'])}")
 
 
-def cmd_upload(session, args):
+def cmd_upload(session: Session, args):
     project = session.project()
-    key, owner, slug = project.key()
-    base = hosted_path(owner, slug)
+    key = project.key(getattr(args, "repo", None))
+    base = gizlet_path(key)
+    version_in_toml = project.spec.get("version")
+    if not isinstance(version_in_toml, str) or not PLAIN_VERSION.fullmatch(version_in_toml):
+        raise Failure(
+            f"gizlet.toml version {version_in_toml!r} must be a plain release version without '-' or '+', such as 0.2.4."
+        )
     session.token()
     inspected = session.json("POST", "/api/v1/hosted/inspect", {"gizlet_toml": project.text}, auth=False)
-    files = [store_file(project.root, path) for path in inspected.get("files") or []]
+    art_paths = list(inspected.get("files") or [])
+
+    # Fetch latest_art if --reuse-art was requested or any referenced art file is missing locally.
+    reusable: set[str] = set()
+    need_reusable = bool(args.reuse_art) or any(canonical(p) and not (project.root / p).is_file() for p in art_paths)
+    if need_reusable and art_paths:
+        try:
+            manage = session.json("GET", f"{base}/manage")
+            reusable = {str(a["path"]) for a in (manage.get("latest_art") or []) if isinstance(a, dict) and a.get("path")}
+        except ApiError:
+            reusable = set()
+
+    art_entries, blobs = prepare_art(project, art_paths, reusable, reuse_art=bool(args.reuse_art))
     dist = Path(args.dist) if args.dist else project.root / "dist"
-    packages = choose_packages(project, dist.resolve(), inspected.get("packages") or [])
-    request = {
-        "gizlet_toml": project.text,
-        "files": [{"path": item["relative"], "size": item["size"], "sha256": item["sha256"]} for item in files],
-        "packages": [{"target": item["target"], "tier": item["tier"], "size": item["size"], "sha256": item["sha256"]} for item in packages],
-    }
-    opened = session.json("POST", f"{base}/builds", request)
-    build, tag, part_size = opened.get("build"), opened.get("tag"), int(opened.get("part_size") or 0)
-    if not build or not tag or part_size <= 0:
+    chosen_pkgs = choose_package_paths(project, dist.resolve(), inspected.get("packages") or [])
+
+    # Step 1: Open build (single auth check -> reserve build #N + upload_token).
+    opened = session.json("POST", f"{base}/builds", {"gizlet_toml": project.text, "art": art_entries})
+    build = opened.get("build")
+    tag = opened.get("tag")
+    target_version = opened.get("version") or (tag.removeprefix("v") if isinstance(tag, str) else None)
+    part_size = int(opened.get("part_size") or 0)
+    upload_token = opened.get("upload_token")
+    if not build or not tag or not target_version or part_size <= 0 or not upload_token:
         raise Failure(f"{session.site} opened no usable build; run upload again later.")
     print(f"Opened build #{build} ({tag}) of {key}.")
-    base_version = DEV_VERSION.fullmatch(str(opened.get("version") or ""))
-    if base_version:
-        project.sync_version(base_version.group(1))
-    blobs = {item["sha256"]: item for item in files + packages}
-    missing = opened.get("missing") or []
+
+    # Step 2: Patch each .gzl locally (zero-copy) to target_version, compute SHA-256, and register packages.
+    pkg_payload = []
+    for item in chosen_pkgs:
+        patched = PatchedZip.open(item["path"], target_version)
+        status_note = f"patched -> {target_version}" if patched.patched else f"already {target_version}"
+        print(f"  Prepared {patched.name} ({human(patched.size)}, {status_note}).")
+        pkg_payload.append({
+            "target": item["target"],
+            "tier": item["tier"],
+            "size": patched.size,
+            "sha256": patched.sha256,
+        })
+        blobs.setdefault(patched.sha256, patched)
+
+    registered = session.json("PUT", f"{base}/builds/{build}/packages", {"packages": pkg_payload}, bearer=upload_token)
+    part_size = int(registered.get("part_size") or part_size)
+    missing = registered.get("missing") or []
+
+    # Step 3: Concurrent 16 MiB x 3 part uploads authenticated only by upload_token.
+    site = session.site
     if missing:
-        send(session, base, missing, blobs, part_size)
+        send_blobs(site, base, build, upload_token, missing, blobs, part_size)
     else:
-        print(f"{session.site} already has every file of this build.")
-    submitted = submit(session, base, build, blobs, part_size)
+        print(f"{site} already has every file of this build.")
+
+    # Step 4: Submit build and wait for read-only server verification.
+    submitted = submit_build(session, site, base, build, upload_token, blobs, part_size)
     if submitted.get("status_url"):
         print(f"Checking: {submitted['status_url']}")
     state, entry = wait_for(session, base, tag)
@@ -928,71 +1513,80 @@ def cmd_upload(session, args):
     platforms = ", ".join(entry.get("platforms") or [])
     print(f"Build #{build} ({tag}) is ready on the dev channel" + (f": {platforms}." if platforms else "."))
     print_links(session, {**submitted, **state})
-    project.sync_version(state.get("version"))
     return 0
 
 
-# stable, version, status
+# stable & status
 
-def hosted_state(session):
-    project = session.project()
-    key, owner, slug = project.key()
+
+def resolve_target_key(session: Session, args, *, required: bool = True) -> str | None:
+    repo_arg = getattr(args, "repo", None)
+    if repo_arg:
+        return parse_gizlet_key(repo_arg)
+    project = session.project(required=False)
+    if project:
+        return project.key(None, required=required)
+    if required:
+        raise Failure("No gizlet.toml found and no --repo specified; pass --project DIR or --repo <gizlet.io|github.com>/<owner>/<repo>.")
+    return None
+
+
+def cmd_stable(session: Session, args):
+    if args.tag and args.build is not None:
+        raise Failure("Pass either --tag TAG or --build N, not both.")
+    key = resolve_target_key(session, args, required=True)
+    base = gizlet_path(key)
     session.token()
-    return project, key, hosted_path(owner, slug)
 
+    payload = {}
+    if args.tag:
+        payload["tag"] = args.tag.strip()
+    elif args.build is not None:
+        payload["build"] = args.build
+    else:
+        state = session.json("GET", f"{base}/manage")
+        builds = [b for b in state.get("builds") or [] if isinstance(b, dict)]
+        chosen = next((b for b in builds if b.get("role") == "latest" and b.get("status") == "ready"), None)
+        if chosen is None:
+            chosen = next((b for b in builds if b.get("promotable") and b.get("status") == "ready"), None)
+        if chosen is None:
+            if state.get("stable_tag"):
+                raise Failure(f"{state['stable_tag']} is already the only ready release; upload a new build first.")
+            raise Failure("There is no ready build to mark as stable yet; run upload first.")
+        payload["tag"] = chosen["tag"]
 
-def cmd_stable(session, args):
-    project, key, base = hosted_state(session)
-    state = session.json("GET", f"{base}/builds")
-    project.sync_version(state.get("version"))
-    number = args.build
-    if number is None:
-        latest = next((build for build in state.get("builds") or [] if isinstance(build, dict) and build.get("role") == "latest"), None)
-        if latest is None:
-            raise Failure("There is no ready dev build to publish yet; run upload first.")
-        number = latest.get("build")
-    answer = session.json("POST", f"{base}/stable", {"build": number})
-    tag = answer.get("tag")
-    if not tag:
-        raise Failure(f"{session.site} accepted the stable release but answered no tag; run status.")
-    print(f"Publishing {answer.get('from') or f'build #{number}'} as {tag}.")
-    state, entry = wait_for(session, base, tag)
-    require_ready(entry, tag)
-    print(f"{tag} is ready on the stable channel.")
+    answer = session.json("POST", f"{base}/stable", payload)
+    stable = answer.get("stable") or payload.get("tag")
+    previous = answer.get("previous_stable")
+    if not stable:
+        raise Failure(f"{session.site} updated stable but answered no tag; run status.")
+    print(f"Stable channel of {key} now points to {stable}.")
+    if previous:
+        print(f"Previous stable: {previous} (roll back with: gizlet-publish.py stable --tag {previous}).")
+    state = session.json("GET", f"{base}/manage")
     print_links(session, state)
-    next_version = answer.get("next_version") or state.get("version")
-    project.sync_version(next_version)
-    if next_version:
-        print(f"Next version: {next_version}.")
     return 0
 
 
-def cmd_version(session, args):
-    if not PLAIN_VERSION.fullmatch(args.version):
-        raise Failure(f"{args.version} is not a plain version X.Y.Z, such as 0.3.0.")
-    project, key, base = hosted_state(session)
-    answer = session.json("PUT", f"{base}/version", {"version": args.version})
-    version = answer.get("version") or args.version
-    project.sync_version(version)
-    after = f"; the next upload is v{version}-dev.{answer['next_build']}" if answer.get("next_build") else ""
-    print(f"Next version of {key}: {version}{after}.")
-    return 0
-
-
-def show_state(session, state):
+def show_state(session: Session, state: dict):
     print(f"{state.get('repo')}  {state.get('name') or ''} ({state.get('id')})")
     print_links(session, state)
     visibility = state.get("visibility")
     if visibility:
         reason = state.get("visibility_reason")
         print(f"Visibility: {visibility}" + (f" ({reason})" if reason else ""))
-    print(f"Next version: {state.get('version')}, next build #{state.get('next_build')}")
-    print(f"Stable: {state.get('stable') or '-'}   Dev: {state.get('dev') or '-'}")
-    github = state.get("github")
-    if isinstance(github, dict) and github.get("repo"):
-        print(f"GitHub: {github['repo']} (its pushes to the default branch upload dev builds)")
-    else:
-        print("GitHub: not bound (the user can bind a repository in the publish console)")
+    print(f"Next build: #{state.get('next_build')}")
+    stable = state.get("stable_tag") or state.get("stable") or "-"
+    prev = state.get("previous_stable_tag")
+    dev = state.get("dev") or "-"
+    prev_part = f"   Previous stable: {prev}" if prev else ""
+    print(f"Stable: {stable}{prev_part}   Dev: {dev}")
+    if state.get("kind") != "github":
+        github = state.get("github")
+        if isinstance(github, dict) and github.get("repo"):
+            print(f"GitHub: {github['repo']} (its pushes to the default branch upload dev builds)")
+        else:
+            print("GitHub: not bound (the user can bind a repository in the publish console)")
     builds = [build for build in state.get("builds") or [] if isinstance(build, dict)]
     if not builds:
         print("Builds: none yet; run upload.")
@@ -1002,32 +1596,40 @@ def show_state(session, state):
         source = build.get("source") if isinstance(build.get("source"), dict) else {}
         commit = str(source.get("commit") or "")[:7]
         origin = " ".join(filter(None, (source.get("kind"), commit)))
-        flags = "promotable" if build.get("promotable") else ""
-        line = f"  #{build.get('build')}  {build.get('tag')}  {build.get('status')}  {build.get('role')}  {flags}  {origin}  {build.get('created_at') or ''}"
+        markers = []
+        if build.get("is_stable"):
+            markers.append("stable")
+        elif build.get("is_previous_stable"):
+            markers.append("previous-stable")
+        if build.get("promotable"):
+            markers.append("promotable")
+        num = f"#{build['build']}" if build.get("build") is not None else "release"
+        line = f"  {num}  {build.get('tag')}  {build.get('status')}  {build.get('role') or ''}  {' '.join(markers)}  {origin}  {build.get('created_at') or ''}"
         print(re.sub(r" {3,}", "  ", line).rstrip())
         if build.get("status") == "failed":
             print(f"      {build_error(build.get('error'))}")
 
 
-def cmd_status(session, args):
-    project = session.project(required=False)
+def cmd_status(session: Session, args):
     credential = "GIZLET_API_KEY" if os.environ.get("GIZLET_API_KEY") else f"token in {config_path()}"
     session.token()
     print(f"Site: {session.site} ({session.site_source})   Credential: {credential}")
-    if project and project.spec.get("hosted") is not None:
-        key, owner, slug = project.key()
-        state = session.json("GET", f"{hosted_path(owner, slug)}/builds")
+    key = resolve_target_key(session, args, required=False)
+    if key:
+        state = session.json("GET", f"{gizlet_path(key)}/manage")
         show_state(session, state)
-        project.sync_version(state.get("version"))
         return 0
+    project = session.project(required=False)
     if project:
-        print("gizlet.toml has no hosted key, so this project is not a hosted gizlet yet (create SLUG makes it one).")
+        print("gizlet.toml has no hosted key and no GitHub origin remote; run create SLUG or pass --repo.")
     gizlets = [gizlet for gizlet in session.json("GET", "/api/v1/hosted").get("gizlets") or [] if isinstance(gizlet, dict)]
     if not gizlets:
         print("This account has no hosted gizlets yet.")
     for gizlet in gizlets:
-        print(f"{gizlet.get('repo')}  {gizlet.get('name') or ''}  id {gizlet.get('id')}  next {gizlet.get('version')}"
-              f"  stable {gizlet.get('stable') or '-'}  dev {gizlet.get('dev') or '-'}  {gizlet.get('share_url') or ''}".rstrip())
+        print(
+            f"{gizlet.get('repo')}  {gizlet.get('name') or ''}  id {gizlet.get('id')}"
+            f"  stable {gizlet.get('stable') or '-'}  dev {gizlet.get('dev') or '-'}  {gizlet.get('share_url') or ''}".rstrip()
+        )
     return 0
 
 
@@ -1036,7 +1638,6 @@ COMMANDS = {
     "create": cmd_create,
     "upload": cmd_upload,
     "stable": cmd_stable,
-    "version": cmd_version,
     "status": cmd_status,
     "logout": cmd_logout,
 }
@@ -1045,22 +1646,27 @@ COMMANDS = {
 def parser():
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--project", default=argparse.SUPPRESS, help="the project directory, with gizlet.toml (default: the current directory)")
-    main = argparse.ArgumentParser(prog="gizlet-publish.py", description=__doc__.split("\n\n")[0],
-                                   epilog="See references/release-local.md.")
-    main.add_argument("--project", default=".", help="the project directory, with gizlet.toml (default: the current directory)")
-    commands = main.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    shared.add_argument("--repo", default=argparse.SUPPRESS, help="gizlet key: gizlet.io/<owner>/<slug> or github.com/<owner>/<repo>")
+    main_parser = argparse.ArgumentParser(
+        prog="gizlet-publish.py",
+        description=__doc__.split("\n\n")[0],
+        epilog="See references/release-local.md.",
+    )
+    main_parser.add_argument("--project", default=".", help="the project directory, with gizlet.toml (default: the current directory)")
+    main_parser.add_argument("--repo", default=None, help="gizlet key: gizlet.io/<owner>/<slug> or github.com/<owner>/<repo>")
+    commands = main_parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     commands.add_parser("login", parents=[shared], help="authorize this computer in the browser")
     create = commands.add_parser("create", parents=[shared], help="create the hosted gizlet and write hosted into gizlet.toml")
     create.add_argument("slug", metavar="SLUG", help="its name under your handle: letters, digits, '.', '-', '_'")
-    upload = commands.add_parser("upload", parents=[shared], help="upload a dev build and wait for its checks")
+    upload = commands.add_parser("upload", parents=[shared], help="patch .gzl versions locally, upload a dev build, and wait for checks")
     upload.add_argument("--dist", metavar="DIR", help="where the .gzl packages are (default: dist in the project)")
-    stable = commands.add_parser("stable", parents=[shared], help="publish a kept dev build as the stable release")
-    stable.add_argument("--build", type=int, metavar="N", help="the build number (default: the latest dev build)")
-    version = commands.add_parser("version", parents=[shared], help="raise the next version")
-    version.add_argument("version", metavar="X.Y.Z")
-    commands.add_parser("status", parents=[shared], help="show versions and builds, or list your hosted gizlets")
+    upload.add_argument("--reuse-art", action="store_true", help="reuse store art from the previous ready release when available")
+    stable = commands.add_parser("stable", parents=[shared], help="point the stable channel at a ready build (instant switch or rollback)")
+    stable.add_argument("--tag", metavar="TAG", help="release tag to point stable at (e.g. v0.2.4-dev.53)")
+    stable.add_argument("--build", type=int, metavar="N", help="build number to point stable at (default: latest ready dev build)")
+    commands.add_parser("status", parents=[shared], help="show stable pointer, dev release and builds, or list your hosted gizlets")
     commands.add_parser("logout", parents=[shared], help="forget the stored token")
-    return main
+    return main_parser
 
 
 def main(argv=None):

@@ -3,8 +3,8 @@ name: Gizlet CI and hosted builds
 # For a hosted gizlet (gizlet.toml has hosted = "gizlet.io/<owner>/<slug>") whose
 # repository the owner bound in the publish console. Pull requests build and
 # test. Every push to the default branch uploads a dev build to gizlet.io, which
-# numbers it <next version>-dev.<build>; stable releases and new versions come
-# from the publish console or gizlet-publish.py. No GitHub Release is created.
+# numbers it <version>-dev.<build>; switching the stable pointer happens in
+# the publish console or with gizlet-publish.py. No GitHub Release is created.
 # Do not add paths filters.
 
 on:
