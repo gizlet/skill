@@ -662,6 +662,10 @@ def check_background(root, spec):
                         with archive.open(sqfs_path) as member:
                             if member.read(4) != SQUASHFS_MAGIC:
                                 report("error", sqfs_field, f"{shown} {sqfs_field} {json.dumps(sqfs_path)} is not a SquashFS image (missing hsqs magic).", RUNTIMES)
+                if kind == "app" and pkg_spec.get("runner") and not pkg_spec.get("payload"):
+                    entry_path = pkg_spec.get("entry")
+                    if canonical(entry_path) and entry_path not in names:
+                        report("error", "entry", f"{shown} is missing entry file {json.dumps(entry_path)}.", RUNTIMES)
         except (OSError, KeyError, zipfile.BadZipFile):
             pass
 

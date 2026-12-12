@@ -1,21 +1,84 @@
 # Shared runtimes and Schema 3 packages
 
-Gizlet OS separates reusable engines, emulators, and compatibility layers from the base OS image (`Runtime 1`) as standalone `kind = "runtime"` packages distributed through the Gizlet Store. Apps declare the runner and engine runtimes they need in `gizlet.toml` and `manifest.json` under **Schema 3**; the Store resolves their dependency closure automatically, handhelds and desktop Launchers install each shared runtime once under `/data/device/packages/runtimes/<id>/` across all profiles, and uninstalling the last dependent app garbage-collects unreferenced runtimes automatically.
+Gizlet OS separates reusable engines, emulators, language runtimes, and compatibility layers from the base OS image (`Runtime 1`) as standalone `kind = "runtime"` packages distributed through the Gizlet Store. Apps declare the runner and engine runtimes they need in `gizlet.toml` and `manifest.json` under **Schema 3**; the Store resolves their dependency closure automatically, handhelds and desktop Launchers install each shared runtime once under `/data/device/packages/runtimes/<id>/` across all profiles, and uninstalling the last dependent app garbage-collects unreferenced runtimes automatically.
 
 Check the [package specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md) alongside this guide.
 
-## Official Phase 1 shared runtimes
+## Official shared runtimes
+
+Gizlet ships **13** official `kind = "runtime"` packages built against Gizlet OS `Runtime 1` (Debian `forky` arm64 snapshot `20261208T000000Z`) with zero duplicate `libc6`, Mesa, ALSA, or `libSDL2`.
+
+### Core runners and Phase 1 runtimes (4)
 
 | Source key (`runner` / `runtimes`) | Package ID | Role | Entry / `mount_names` |
 | --- | --- | --- | --- |
-| `github.com/gizlet/runtime-pm` | `io.gizlet.runtime-pm` | PortMaster container runner: Rust `pm`, `$controlfolder` shims (`control.txt`, `device_info.txt`, `mod_GizletOS.txt`, `mount`, `harbourmaster`), `gptokeyb2`, `gl4es`; unprivileged userns + `userxattr` OverlayFS + page-budgeted `lower-rw` + `LD_PRELOAD=/usr/lib/libpm_cow.so` + PID 1 cleanup + `GIZLET_BROKER` forwarding | `entry = "bin/pm"`, `rootfs = "runtime.sqfs"` |
+| `github.com/gizlet/runtime-pm` | `io.gizlet.runtime-pm` | PortMaster container runner: Rust `pm`, `$controlfolder` shims (`control.txt`, `device_info.txt`, `mod_GizletOS.txt`, `mount`, `harbourmaster`), `gptokeyb2` (with transparent `GIZLET_UINPUT_SOCK` broker client), `gl4es`; unprivileged userns + `userxattr` OverlayFS + page-budgeted `lower-rw` + `LD_PRELOAD=/usr/lib/libpm_cow.so` + PID 1 cleanup + `GIZLET_BROKER` & `GIZLET_UINPUT_SOCK` forwarding | `entry = "bin/pm"`, `rootfs = "runtime.sqfs"` |
 | `github.com/gizlet/runtime-retroarch` | `io.gizlet.runtime-retroarch` | RetroArch 1.22.2 (KMSDRM/EGL/GLES3/ALSA) + 6 free Debian `forky` libretro cores: `nestopia` (NES), `bsnes_mercury_performance` (SNES), `mgba` (GBA), `gambatte` (GB/GBC), `beetle_pce_fast` (PC Engine), `beetle_wswan` (WonderSwan) | `entry = "bin/launch"`, `rootfs = "runtime.sqfs"` |
 | `github.com/gizlet/runtime-ppsspp` | `io.gizlet.runtime-ppsspp` | Upstream PPSSPP v2.0 + slim SDL3 (`KMSDRM`/`EGL`/`GLES`/`ALSA`) for PSP games and homebrew (`.elf`, `.pbp`, `.iso`, `.cso`) | `entry = "bin/launch"`, `rootfs = "runtime.sqfs"` |
 | `github.com/gizlet/runtime-frt` | `io.gizlet.runtime-frt` | Godot 3.5.2 FRT 2.1.0 pure engine runtime mounted alongside `runtime-pm` for Godot 3 PortMaster ports | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["frt_3.5.2.squashfs", "frt_3.5.squashfs"]` |
 
+### Extended language, engine, and display runtimes — Phase 2 (9)
+
+| Source key (`runner` / `runtimes`) | Package ID | Role | Entry / `mount_names` |
+| --- | --- | --- | --- |
+| `github.com/gizlet/runtime-bunjs` | `io.gizlet.runtime-bunjs` | Bun 1.4.5 JavaScript/TypeScript ARM64 runner and mountable runtime linking `Runtime 1` glibc. Replaces the removed base-OS `/usr/bin/bun`; supports both Gizlet Launcher runner mode (`bin/gizlet-bun run --dir=... --entry=... --save=...`) and direct `bun`/`bunx` passthrough via `libexec/gizlet-bun/path` shims | `entry = "bin/gizlet-bun"`, `rootfs = "runtime.sqfs"`, `mount_names = ["bun.squashfs", "bunjs.squashfs"]` |
+| `github.com/gizlet/runtime-godot4` | `io.gizlet.runtime-godot4` | Godot 4.4.1 ARM64 export template (`GLES3`, Wayland, X11, ALSA, udev) compatible with Godot 4.2, 4.3, and 4.4 `.pck` packages. Pair with `github.com/gizlet/runtime-westonpack` under `runtime-pm` for Wayland/X11 display output | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["godot_4.3.squashfs", "godot_4.2.squashfs", "godot_4.4.squashfs"]` |
+| `github.com/gizlet/runtime-love` | `io.gizlet.runtime-love` | LÖVE 11.5 (Love2D) + LuaJIT 2.1 ARM64 engine runtime (GLES preferred, OpenAL Soft, FreeType, Ogg/Vorbis, Theora, MPG123, ModPlug) linking `Runtime 1` SDL2, Mesa, and ALSA | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["love_11.5.squashfs", "love_11.4.squashfs"]` |
+| `github.com/gizlet/runtime-gmloader` | `io.gizlet.runtime-gmloader` | 64-bit GameMaker compatibility runtime (`JohnnyonFlame/gmloader-next`) linking `Runtime 1` SDL2, Mesa, and ALSA plus non-Runtime-1 `libopenal`, `libzip`, `liblzma`, and `libpng` | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["gmloader-next.squashfs", "gmloader.squashfs"]` |
+| `github.com/gizlet/runtime-mono` | `io.gizlet.runtime-mono` | Mono 6.14.1 (.NET Framework 4.x/4.7.2 BCL + Facades) and FNA native libraries (`libFNA3D.so.0`, `libFAudio.so.0`, `libtheorafile.so`) built against `Runtime 1` SDL2 | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["mono-6.12.0.122-aarch64.squashfs", "mono-6.12.squashfs", "mono.squashfs"]` |
+| `github.com/gizlet/runtime-westonpack` | `io.gizlet.runtime-westonpack` | Weston 16 (`16.0.2`) + XWayland 24.1 (`24.1.15`) + `westonwrap.sh` lightweight compositor runtime; non-root `libseat` fallback (`seatd` socket -> `builtin` with `SEATD_VTBOUND=0` -> `noop`) and matching Mesa 26.2 `libGL`/`libGLX` for X11/GLX apps | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["weston_pkg_0.2.squashfs", "weston_pkg_0.3.squashfs", "weston.squashfs"]` |
+| `github.com/gizlet/runtime-box64` | `io.gizlet.runtime-box64` | Box64 v0.4.4 ARM64 Dynarec x86_64-to-ARM64 userspace translator with RK3326/Mali Panfrost `box64.box64rc` defaults and x86_64 guest libs, wrapping native `Runtime 1` GL/EGL/GLES, SDL2, and ALSA | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["box64.squashfs"]` |
+| `github.com/gizlet/runtime-java` | `io.gizlet.runtime-java` | OpenJDK 21 LTS ARM64 JRE with Mozilla root CA truststore (`cacerts`), DejaVu fallback fonts + auto Fontconfig, and static musl `Runtime 1` wrappers for `bin/*` and `jspawnhelper` | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["zulu17.squashfs", "jre17.squashfs", "zulu17.48.15-ca-jre17.0.10-linux.squashfs", "zulu17.54.21-ca-jre17.0.13-linux.squashfs"]` |
+| `github.com/gizlet/runtime-python` | `io.gizlet.runtime-python` | CPython 3.11.18 + `pygame-ce` 2.5.8 (ARM64 NEON, compiled against `Runtime 1` SDL2 + `SDL2_image`/`SDL2_mixer`/`SDL2_ttf`/FreeType) with relocatable `bin/python3` wrapper and stripped, precompiled stdlib | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["python_3.11.squashfs", "python3.squashfs"]` |
+
 ## Packaging a runner-based app (`kind = "app"`, Schema 3)
 
 A runner-based app delegates execution to a shared `runner` runtime instead of shipping its own ELF executable. It still uses `kind = "app"`, appears on the Games/Apps shelves, and gets its own per-profile `GIZLET_SAVE_DIR`.
+
+### JavaScript / TypeScript app example (`runtime-bunjs`)
+
+> **Important:** `/usr/bin/bun` has been removed from the production `gizlet/os` base read-only `rootfs` (saving ~45 MiB on the OS image). Do **not** assume `bun` is preinstalled on the base system or use `#!/usr/bin/bun` directly without a runtime dependency. Any JavaScript or TypeScript Gizlet app must declare `runner = "github.com/gizlet/runtime-bunjs"` and set `entry` to its script path (such as `entry = "index.js"` or `entry = "src/main.ts"`) under Schema 3.
+
+```toml
+id = "dev.example.js-tool"
+name = "Example Bun Tool"
+version = "1.0.0"
+kind = "app"
+category = "app"
+subcategories = ["utility"]
+description = "A lightweight JavaScript/TypeScript handheld utility powered by Gizlet's shared Bun runtime."
+color = "#c27a3e"
+license = "MIT"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.jpg"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "基于质子 OS 共享 Bun 运行时的轻量 JavaScript/TypeScript 掌机工具。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "dpad"
+action = "Navigate"
+actions = { zh-CN = "选择" }
+
+[[controls]]
+button = "a"
+action = "Confirm"
+actions = { zh-CN = "确认" }
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-bunjs"
+entry = "index.js"
+```
+
+When launched, Gizlet OS invokes `bin/gizlet-bun run --dir=<app_or_payload_dir> --entry=index.js --save=<save_dir> [-- <args...>]`. `bin/gizlet-bun` validates that `--entry` stays inside `--dir` (rejecting `..` and symlink escapes), redirects `HOME`, `TMPDIR`, `BUN_INSTALL_CACHE_DIR`, and XDG directories under `--save` so unprivileged non-root execution works cleanly against read-only app directories, prepends `libexec/gizlet-bun/path` so child `bun`/`bunx` invocations stay routed through `Runtime 1`, and executes `bin/bun` via `Runtime 1`. PortMaster ports can also mount `github.com/gizlet/runtime-bunjs` as a `runtimes` dependency under `bun.squashfs` or `bunjs.squashfs`.
 
 ### PortMaster game example
 
@@ -60,6 +123,20 @@ runtimes = ["github.com/gizlet/runtime-frt"]
 entry = "port.sh"
 payload = "port.sqfs"
 ```
+
+For ports targeting other Phase 2 engines, list the required shared runtime(s) in `runtimes` alongside `runner = "github.com/gizlet/runtime-pm"`. For example, a Godot 4.2/4.3/4.4 port pairs `runtime-godot4` with `runtime-westonpack` for Wayland/X11 output:
+
+```toml
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-pm"
+runtimes = ["github.com/gizlet/runtime-godot4", "github.com/gizlet/runtime-westonpack"]
+entry = "port.sh"
+payload = "port.sqfs"
+```
+
+Similarly, pair `runtime-pm` with `runtime-love`, `runtime-gmloader`, `runtime-mono`, `runtime-box64`, `runtime-java`, `runtime-python`, or `runtime-bunjs` (adding `runtime-westonpack` whenever a game needs Wayland or X11/GLX via `westonwrap.sh`). `runtime-pm` exposes each mounted dependency at `/run/pm/runtimes/<mount_name>` matching every alias declared in `mount_names`.
 
 ### RetroArch homebrew game example
 
@@ -124,6 +201,7 @@ entry = "rom/game.elf"
 
 - **`manifest.json` must emit `"schema": 3` and `"kind": "app"`** whenever `platform`, `runner`, `runtimes`, `args`, or `payload` is declared, and must copy those fields verbatim from `gizlet.toml`.
 - **`entry` is always required and non-empty** on `app` packages (canonical relative POSIX path, no leading `/`, no `.` or `..` segments):
+  - For `runtime-bunjs`, point to the JavaScript/TypeScript entry file (e.g. `entry = "index.js"` or `"src/main.ts"`).
   - For `runtime-pm`, point to the launch script (e.g. `entry = "port.sh"`).
   - For `runtime-retroarch`, point to the ROM file (e.g. `entry = "rom/game.nes"`).
   - For `runtime-ppsspp`, point to the PSP executable or disc image (e.g. `entry = "rom/game.elf"` or `"rom/game.iso"`).
@@ -219,19 +297,20 @@ Its corresponding `manifest.json` inside the `.gzl` must emit `"schema": 3` and 
 - `kind = "runtime"` and `runtime = 1` are required.
 - Disallowed fields: `category`, `subcategories`, `tags`, `platform`, `background`, `web_play`, `settings`, `capabilities`, `runner`, `args`, `payload`.
 - `[[packages]]` **must** declare `rootfs` (canonical relative path to a SquashFS image with `hsqs` magic, typically `"runtime.sqfs"`).
-- `entry` is **optional**: set it on runnable runners (e.g. `entry = "bin/pm"` or `"bin/launch"`, either in the outer `.gzl` or inside `rootfs`), and omit it (or set `null` in `manifest.json`) on mount-only engine runtimes such as `runtime-frt`.
+- `entry` is **optional**: set it on runnable runners (e.g. `entry = "bin/pm"`, `"bin/launch"`, or `"bin/gizlet-bun"`, either in the outer `.gzl` or inside `rootfs`), and omit it (or set `null` in `manifest.json`) on mount-only engine runtimes such as `runtime-frt` or `runtime-godot4`. A dual-role runtime like `runtime-bunjs` may declare both `entry` and `mount_names`.
 - `mount_names` is optional (runtimes only): up to 16 single-segment filenames (no `/` or `..`, e.g. `["frt_3.5.2.squashfs", "frt_3.5.squashfs"]`) exposed to runners in `GIZLET_RUNTIMES_JSON`.
 - `runtimes` is optional: a runtime may depend on up to 16 other runtimes without cycles.
 - Discovery hiding: the Store forces every `kind = "runtime"` package out of Explore, featured lists, search, rankings, and launcher Games/Apps/Services shelves. Runtimes need no `icon`, `cover`, `screenshots`, `controls`, or `about` pages, and `scripts/dev.sh` handles `build`, `test`, and `package` (no `run`).
 
 ### Shared runtime invariants
 
-Follow the contract established by `gizlet/runtime-pm`, `gizlet/runtime-retroarch`, `gizlet/runtime-ppsspp`, and `gizlet/runtime-frt`:
+Follow the contract established by all 13 official `gizlet/runtime-*` repositories (`runtime-pm`, `runtime-retroarch`, `runtime-ppsspp`, `runtime-frt`, `runtime-bunjs`, `runtime-godot4`, `runtime-love`, `runtime-gmloader`, `runtime-mono`, `runtime-westonpack`, `runtime-box64`, `runtime-java`, and `runtime-python`):
 
 1. **Reproducible Bazel + `@gizlet_os` builds**: depend on `gizlet_os` (`debian_packages`, `debian_rootfs`, `krun_action`) in `MODULE.bazel` so Apple Silicon macOS (`libkrun`) and ARM64 Linux CI (`ubuntu-24.04-arm` namespaces) run the exact same hermetic build with zero network access inside build actions. Do not invoke bare `mmdebstrap` outside Bazel.
 2. **Runtime 1 snapshot alignment**: lock Debian packages against the same Debian `forky` arm64 snapshot as `gizlet/os/runtime/packages.json` (`20261208T000000Z`).
-3. **Zero duplicate system libraries**: never bundle `libc6`, `ld-linux-aarch64.so.1`, Mesa (`libEGL*`, `libGLES*`, `libgbm*`, `libdrm*`, `dri/*`), ALSA (`libasound*`), or `libSDL2*` inside `runtime.sqfs`. At runtime, bind `GIZLET_RUNTIME_1` (default `/data/device/runtime/1`) and its dynamic linker `Runtime 1/lib/ld-linux-aarch64.so.1` to `/lib/ld-linux-aarch64.so.1` (or launch via `Runtime 1/bin/gizlet-run`).
-4. **Compliance & corresponding source**: preserve upstream license notices and attach `*-NOTICE.md` and `*-source.tar` to releases for all GPL/LGPL and Debian components shipped in `runtime.sqfs`.
+3. **Zero duplicate system libraries**: never bundle ARM64 `libc6`, `ld-linux-aarch64.so.1`, Mesa (`libEGL*`, `libGLES*`, `libgbm*`, `libdrm*`, `dri/*`), ALSA (`libasound*`), or `libSDL2*` inside `runtime.sqfs`. At runtime, bind `GIZLET_RUNTIME_1` (default `/data/device/runtime/1`) and its dynamic linker `Runtime 1/lib/ld-linux-aarch64.so.1` to `/lib/ld-linux-aarch64.so.1` (or launch via `Runtime 1/bin/gizlet-run`).
+4. **Non-root sandbox compatibility**: verify every runtime under an unprivileged UID (`UID >= 20000`, e.g. `20001`) with `NoNewPrivileges` (`PR_SET_NO_NEW_PRIVS=1`), read-only app and runtime mounts, no `/etc/passwd` entry assumption, and no direct `/dev/uinput` access. Keep all writable caches, runtime dirs (`XDG_RUNTIME_DIR`), and state under `GIZLET_SAVE_DIR` (or `/tmp`).
+5. **Compliance & corresponding source**: preserve upstream license notices and attach `*-NOTICE.md` and `*-source.tar` to releases for all GPL/LGPL and Debian components shipped in `runtime.sqfs`.
 
 ### Unified runner CLI and environment contract
 
@@ -258,8 +337,17 @@ Gizlet OS passes these environment variables to the runner:
 | `GIZLET_PAYLOAD_ROOT` | Read-only SquashFS mount point of the app's `payload` (unset when the app has no `payload`) |
 | `GIZLET_RUNTIMES_JSON` | JSON array of mounted runtime dependencies: `[{"id":"...","mount_names":["..."],"path":"/run/gizlet/mnt/..."}]` |
 | `GIZLET_BROKER` | Unix socket for brokered root `gizlet` CLI calls when running unprivileged |
+| `GIZLET_UINPUT_SOCK` | Per-app Unix socket for brokered virtual input devices (`/run/gizlet/uinput/<short_hash>-<pid>.sock`, `0600` owned by app UID) when running unprivileged |
 
-On Gizlet OS v0.7.2+, the runner starts as the app's own unprivileged UID (`20000-59999`, `NoNewPrivs=1`). Enter `CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNS`, bind-mount and preserve `GIZLET_BROKER` so `gizlet input resolve --sh` and other allowed CLI calls keep working inside the container, keep package and runtime trees read-only with personal writes directed into `GIZLET_SAVE_DIR` and optional shared content in `GIZLET_SHARED_DIR`, and terminate all namespace descendants cleanly on exit.
+### Non-root execution model and `GIZLET_UINPUT_SOCK` input broker
+
+On Gizlet OS v0.7.2+, apps and runner-backed games never run as `root`:
+
+- **Per-app unprivileged UID & `NoNewPrivileges`**: every package receives a dedicated UID (`UID >= 20000`, `20000–59999`) with `NoNewPrivileges` (`PR_SET_NO_NEW_PRIVS=1`), supplementary device groups (`home`, `input`, `video`, `render`, `audio`), read-only package/runtime mounts, and `0700` save directories (`GIZLET_SAVE_DIR`). Runtimes must not require root, `setuid`, or an `/etc/passwd` record (for example, `runtime-westonpack` selects `libseat` without root via `seatd` socket -> `builtin` with `SEATD_VTBOUND=0` -> `noop`, and `runtime-bunjs` redirects `HOME`, `TMPDIR`, `BUN_INSTALL_CACHE_DIR`, and XDG dirs under `--save`).
+- **Private host devices (`PRIVATE_DEVICES`)**: Gizlet OS enforces `0600 root:root` on `/dev/uinput` and `/dev/gizlet-osd` before every launch. Unprivileged apps and runtimes can never open `/dev/uinput` directly.
+- **Automatic `GIZLET_UINPUT_SOCK` host broker**: whenever `gizlet run` launches an unprivileged app, root-side `gizlet` starts a dedicated per-app virtual input broker at `/run/gizlet/uinput/<short_hash>-<pid>.sock` (`0600`, owned by the app's UID) and exports its path in `GIZLET_UINPUT_SOCK`. The broker authenticates every connection via `SO_PEERCRED` (`cred.uid == app_uid`), caps concurrent virtual devices at 4 per app, tags created devices with `BUS_VIRTUAL` (vendor `0x475a`, product `0x5549`) so privileged OS input consumers (`confirm`, `sysui`) ignore untrusted synthetic events, and immediately calls `UI_DEV_DESTROY` and unlinks the socket on client disconnect or app exit.
+- **Transparent `gptokeyb2` integration in `runtime-pm`**: `runtime-pm` enters `CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNS`, bind-mounts and forwards both `GIZLET_BROKER` and `GIZLET_UINPUT_SOCK` into the container, keeps package and runtime trees read-only (directing personal writes into `GIZLET_SAVE_DIR` and optional shared content into `GIZLET_SHARED_DIR`), and terminates all namespace descendants cleanly on exit. Its bundled `gptokeyb2` automatically detects `GIZLET_UINPUT_SOCK` and uses Wire Protocol v1 (`CREATE <kind> <name>` for `keyboard`/`mouse`/`combo`/`gamepad`, `EV <type> <code> <value>`, `DESTROY`) instead of opening `/dev/uinput`, so PortMaster `.gptk` scripts work unmodified without root.
+- **Blocked system keys & VT switch chords**: the broker enforces strict per-device `EV_*` and key allowlists. It never registers or forwards system-reserved keys — including `KEY_POWER`, `KEY_POWER2`, `KEY_RESTART`, `BTN_MODE`, `KEY_VOLUMEUP`, `KEY_VOLUMEDOWN`, `KEY_MUTE`, `KEY_MICMUTE`, `KEY_SLEEP`, `KEY_SUSPEND`, `KEY_WAKEUP`, `KEY_SCREENLOCK`, `KEY_SYSRQ`, `KEY_SCROLLLOCK`, `KEY_RFKILL`, `KEY_BRIGHTNESSUP`, `KEY_BRIGHTNESSDOWN`, `KEY_HOMEPAGE`, and media control keys — and tracks modifier state across all broker devices to block console and VT-switch chords (`Ctrl+Alt+Delete`, `Ctrl+Alt+KPDot`, and `(Ctrl+)Alt+F1..F12`).
 
 ## Dependency resolution, garbage collection, and TF card support
 
@@ -275,4 +363,4 @@ Run the [project check](../scripts/check-project.py) with Python 3.11+:
 python3 scripts/check-project.py PROJECT_DIR
 ```
 
-It validates Schema 3 `gizlet.toml` rules (`kind = "runtime"`, `platform`, `rootfs`, `runner`, `runtimes`, `args`, `payload`, `mount_names`), checks any built `.gzl` files in `dist/` for `"schema": 3` and matching `manifest.json` fields, and verifies that declared `rootfs` and `payload` images exist inside the archive with SquashFS `hsqs` headers.
+It validates Schema 3 `gizlet.toml` rules (`kind = "runtime"`, `platform`, `rootfs`, `runner`, `runtimes`, `args`, `payload`, `mount_names`), checks any built `.gzl` files in `dist/` for `"schema": 3` and matching `manifest.json` fields, verifies that runner-backed apps without `payload` include their declared `entry` file in the archive, and verifies that declared `rootfs` and `payload` images exist inside the archive with SquashFS `hsqs` headers.
