@@ -334,7 +334,7 @@ mount_names = ["sub/bad.sqfs", "../escape.sqfs"]
                 "must declare rootfs",
                 "Omit category for a runtime",
                 "Omit subcategories for a runtime",
-                'platform is only for apps with category = "game"',
+                'platform is only for apps (kind = "app").',
                 "Omit web_play for a runtime",
                 "background is for apps; a runtime cannot declare it",
                 "runner is only for apps",
@@ -346,6 +346,65 @@ mount_names = ["sub/bad.sqfs", "../escape.sqfs"]
                 "mount_names[1] must be a single-segment filename",
             ):
                 self.assertIn(snippet, joined, out)
+
+    def test_valid_non_game_app_with_platform_and_dist_manifest(self):
+        toml = """\
+id = "dev.example.nes-synth"
+name = "Chiptune Tracker"
+version = "1.0.0"
+kind = "app"
+category = "app"
+platform = "nes"
+subcategories = ["media"]
+description = "An original NES chiptune music tracker and synthesizer built for Gizlet OS."
+color = "#b83b3b"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "面向质子 OS 的原创 NES 芯片音乐编曲应用。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Play"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-retroarch"
+entry = "tracker.nes"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            write_gzl(
+                tmp,
+                "dev.example.nes-synth-1.0.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 3,
+                    "kind": "app",
+                    "id": "dev.example.nes-synth",
+                    "name": "Chiptune Tracker",
+                    "category": "app",
+                    "platform": "nes",
+                    "version": "1.0.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "runner": "github.com/gizlet/runtime-retroarch",
+                    "entry": "tracker.nes",
+                },
+                {"tracker.nes": b"NES\x1a" + b"\x00" * 64},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
 
     def test_reject_invalid_runner_app_fields(self):
         toml = """\
@@ -387,10 +446,10 @@ mount_names = ["frt.squashfs"]
             code, errors, _, out = run_check(tmp)
             self.assertEqual(code, 1, out)
             joined = "\n".join(errors)
+            self.assertNotIn("platform", joined, out)
             for snippet in (
                 "runtime must be 1",
                 "needs an entry path",
-                'platform is only for apps with category = "game"',
                 "packages[0].runner must be a lowercase source key",
                 "packages[0].runtimes[0] must be a lowercase source key",
                 "packages[0].runtimes[1] must be a lowercase source key",
@@ -446,8 +505,9 @@ id = "dev.example.bad-service"
 name = "Bad Service"
 version = "1.0.0"
 kind = "service"
+platform = "nes"
 subcategories = ["network"]
-description = "A service declaring disallowed rootfs, runtimes, and bad capabilities."
+description = "A service declaring disallowed platform, rootfs, runtimes, and bad capabilities."
 color = "#123456"
 icon = "store/icon.png"
 
@@ -468,6 +528,8 @@ capabilities = ["CAP_SYS_ADMIN", "CAP_NET_ADMIN", "CAP_NET_ADMIN"]
             code, errors, _, out = run_check(tmp)
             self.assertEqual(code, 1, out)
             joined = "\n".join(errors)
+            self.assertIn('platform is only for apps (kind = "app").', joined, out)
+            self.assertEqual(joined.count('platform is only for apps (kind = "app").'), 1, out)
             self.assertIn("declares rootfs, which a service cannot have", joined, out)
             self.assertIn("runtimes is only for apps and runtimes", joined, out)
             self.assertIn("capabilities[0] must be one of", joined, out)

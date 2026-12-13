@@ -310,13 +310,13 @@ def check_classification(spec):
         if "tags" in spec:
             report("error", "category", "Omit tags for a runtime.", RUNTIMES)
         if "platform" in spec:
-            report("error", "platform", 'platform is only for apps with category = "game".', RUNTIMES)
+            report("error", "platform", 'platform is only for apps (kind = "app").', RUNTIMES)
         if "web_play" in spec:
             report("error", "web-play", "Omit web_play for a runtime.", RUNTIMES)
         return
     if kind == "service":
         if "platform" in spec:
-            report("error", "platform", 'platform is only for apps with category = "game".', RUNTIMES)
+            report("error", "platform", 'platform is only for apps (kind = "app").', RUNTIMES)
         if spec.get("web_play"):
             report("error", "web-play", "web_play is for apps; omit it for a service.", SPEC)
         if "category" in spec:
@@ -325,10 +325,8 @@ def check_classification(spec):
     if category not in ("app", "game"):
         report("error", "category", "category must be app or game.", CLASSIFICATION)
         return
-    if "platform" in spec:
-        if category != "game":
-            report("error", "platform", 'platform is only for apps with category = "game".', RUNTIMES)
-        elif not (isinstance(spec["platform"], str) and spec["platform"] in GAME_PLATFORMS):
+    if kind == "app" and "platform" in spec:
+        if not (isinstance(spec["platform"], str) and spec["platform"] in GAME_PLATFORMS):
             report("error", "platform", f"platform must be one of {', '.join(GAME_PLATFORMS)}.", RUNTIMES)
     if "subcategories" not in spec:
         report("warn", "category", "Fill in subcategories from the Store catalog.", CLASSIFICATION)
