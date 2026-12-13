@@ -210,7 +210,7 @@ entry = "rom/game.elf"
 - **`runtimes`** (apps and runtimes): optional list of up to 16 unique lowercase source keys referencing additional `kind = "runtime"` packages. Transitive dependencies are resolved topologically without cycles.
 - **`args`** (apps with `runner` only): optional list of up to 32 strings (at most 1024 characters each) forwarded to the runner after `--`.
 - **`payload`** (apps with `runner` only): optional single filename (no `/` or `..`, e.g. `payload = "port.sqfs"`) naming a SquashFS image (`hsqs` magic, regular file) at the root of the `.gzl`. Use `payload` when a PortMaster port contains symlinks or many small files, since `.gzl` zips forbid symlinks.
-- **`platform`** (top-level, only for `kind = "app"` with `category = "game"`): one of `native`, `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, or `psp`. Copied into `manifest.json` so the Gizlet OS Launcher's Games view can filter by platform.
+- **`platform`** (top-level, for any `kind = "app"`, both `category = "game"` and `category = "app"`): one of `native` (default when omitted), `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, or `psp`. Disallowed for `service` and `runtime`. Copied into `manifest.json` so the Gizlet OS Launcher's Games and Apps views (and Web/desktop Stores) can filter by platform.
 - **No web package required**: runner-based apps depend on Gizlet OS shared runtimes (`aarch64-unknown-linux-gnu`), so `check-project.py` does not warn when they omit `wasm32-unknown-emscripten`.
 
 ### Copyright and DMCA compliance
