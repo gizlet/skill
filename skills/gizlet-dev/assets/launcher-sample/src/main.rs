@@ -10,10 +10,15 @@ use gizlet_launcher_sample::host::{self, Host, HostError};
 use gizlet_launcher_sample::store::{self, Pick};
 use raylib_sys as rl;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
 use std::sync::mpsc;
 
 const COLUMNS: usize = 4;
+const HINTS: &str = "A Play   Y Details   X Store   Start Settings   Select System home";
+const PREVIEW: &str = "Trying it out: it can look, not open anything.";
+const ELSEWHERE: &str = "music elsewhere";
 
 /// An app on the grid.
 struct Tile {
@@ -54,7 +59,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rl::SetExitKey(0);
         rl::SetTargetFPS(30);
     }
-    let mut tiles: Vec<Tile> = apps.iter().map(tile).collect();
+    let tiles: Vec<Tile> = apps.iter().map(tile).collect();
+    let mut fonts = Fonts::new();
     let mut input = Input::default();
     'run: loop {
         if unsafe { rl::WindowShouldClose() } {
@@ -105,14 +111,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match host.call(method, params) {
                 Ok(answer) if host::must_exit(&answer) => break,
                 Ok(_) => {}
-                Err(HostError { code, .. }) if code == "permission_denied" && host.mode() == "preview" => {
-                    message = "Trying it out: it can look, not open anything.".into();
-                }
+                Err(HostError { code, .. }) if code == "permission_denied" && host.mode() == "preview" => message = PREVIEW.into(),
                 Err(error) => message = error.to_string(),
             }
         }
-        unsafe { draw(&mut tiles, focus, &status, &picks, &message, other_audio.playing()) };
+        draw(&mut fonts, &tiles, focus, &status, &picks, &message, other_audio.playing());
     }
+    fonts.unload();
     unsafe {
         for icon in tiles.iter().filter_map(|tile| tile.icon) {
             rl::UnloadTexture(icon);
@@ -156,25 +161,106 @@ fn rgb(hex: &str) -> Option<rl::Color> {
     Some(rl::Color { r: (n >> 16) as u8, g: (n >> 8) as u8, b: n as u8, a: 255 })
 }
 
-const INK: rl::Color = rl::Color { r: 240, g: 240, b: 245, a: 255 };
-const DIM: rl::Color = rl::Color { r: 150, g: 155, b: 170, a: 255 };
-
-/// raylib's default font draws ASCII only: a real launcher loads Gizlet Sans for every language.
-unsafe fn text(s: &str, x: i32, y: i32, size: i32, color: rl::Color) {
-    let s = CString::new(s.replace('\0', "")).unwrap_or_default();
-    unsafe { rl::DrawText(s.as_ptr(), x, y, size, color) };
+/// Text in Gizlet Sans from the runtime's fonts (`GIZLET_FONT_DIR`, which Gizlet OS sets), for
+/// app names in every language: its atlas holds the characters seen so far and is built again when
+/// new ones come. Without it (a computer without the runtime) raylib's own font, ASCII only. See
+/// references/development.md#shared-fonts-for-raylib.
+struct Fonts {
+    path: Option<CString>,
+    chars: BTreeSet<char>,
+    font: Option<rl::Font>,
 }
 
-unsafe fn draw(tiles: &mut [Tile], focus: usize, status: &Value, picks: &[Pick], message: &str, other_audio: bool) {
+impl Fonts {
+    fn new() -> Fonts {
+        let path = std::env::var_os("GIZLET_FONT_DIR")
+            .map(|dir| std::path::PathBuf::from(dir).join("GizletSans-Regular.ttf"))
+            .filter(|path| path.is_file())
+            .and_then(|path| CString::new(path.as_os_str().as_bytes()).ok());
+        Fonts { path, chars: BTreeSet::from(['?']), font: None }
+    }
+
+    /// Makes every character of `texts` drawable. Called before a frame starts: a new atlas
+    /// replaces a texture the frame may already have drawn with.
+    fn learn<'a>(&mut self, texts: impl IntoIterator<Item = &'a str>) {
+        let Some(path) = &self.path else { return };
+        let known = self.chars.len();
+        for text in texts {
+            self.chars.extend(text.chars().filter(|c| !c.is_control()));
+        }
+        if self.font.is_some() && self.chars.len() == known {
+            return;
+        }
+        let mut codepoints: Vec<i32> = self.chars.iter().map(|c| *c as i32).collect();
+        unsafe {
+            let font = rl::LoadFontEx(path.as_ptr(), 32, codepoints.as_mut_ptr(), codepoints.len() as i32);
+            if font.texture.id == 0 {
+                return;
+            }
+            rl::SetTextureFilter(font.texture, rl::TextureFilter::TEXTURE_FILTER_BILINEAR as i32);
+            if let Some(old) = self.font.replace(font) {
+                rl::UnloadFont(old);
+            }
+        }
+    }
+
+    fn measure(&self, s: &str, size: f32) -> f32 {
+        let text = CString::new(s).unwrap_or_default();
+        unsafe {
+            match self.font {
+                Some(font) => rl::MeasureTextEx(font, text.as_ptr(), size, 1.0).x,
+                None => rl::MeasureText(text.as_ptr(), size as i32) as f32,
+            }
+        }
+    }
+
+    /// `s`, cut short to fit `width`.
+    fn fit(&self, s: &str, width: f32, size: f32) -> String {
+        let mut out = s.to_string();
+        while !out.is_empty() && self.measure(&out, size) > width {
+            out.pop();
+        }
+        out
+    }
+
+    fn text(&self, s: &str, x: i32, y: i32, size: f32, color: rl::Color) {
+        let text = CString::new(s.replace('\0', "")).unwrap_or_default();
+        unsafe {
+            match self.font {
+                Some(font) => rl::DrawTextEx(font, text.as_ptr(), rl::Vector2 { x: x as f32, y: y as f32 }, size, 1.0, color),
+                None => rl::DrawText(text.as_ptr(), x, y, size as i32, color),
+            }
+        }
+    }
+
+    fn unload(&mut self) {
+        if let Some(font) = self.font.take() {
+            unsafe { rl::UnloadFont(font) };
+        }
+    }
+}
+
+const INK: rl::Color = rl::Color { r: 240, g: 240, b: 245, a: 255 };
+const DIM: rl::Color = rl::Color { r: 150, g: 155, b: 170, a: 255 };
+const WARN: rl::Color = rl::Color { r: 255, g: 170, b: 120, a: 255 };
+
+fn draw(fonts: &mut Fonts, tiles: &[Tile], focus: usize, status: &Value, picks: &[Pick], message: &str, other_audio: bool) {
+    let battery = status["battery"]["percent"].as_u64().map_or("--".into(), |p| format!("{p}%"));
+    let network = status["network"]["kind"].as_str().unwrap_or("offline");
+    let volume = status["audio"]["volume"].as_u64().map_or("--".into(), |v| format!("{v}"));
+    let status_line = format!("battery {battery}   {network}   volume {volume}");
+    let picks_line = if picks.is_empty() {
+        String::new()
+    } else {
+        format!("From the Store: {}", picks.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(" / "))
+    };
+    fonts.learn(tiles.iter().map(|tile| tile.name.as_str()).chain([status_line.as_str(), picks_line.as_str(), message, HINTS, ELSEWHERE]));
     unsafe {
         rl::BeginDrawing();
         rl::ClearBackground(rl::Color { r: 18, g: 20, b: 28, a: 255 });
-        let battery = status["battery"]["percent"].as_u64().map_or("--".into(), |p| format!("{p}%"));
-        let network = status["network"]["kind"].as_str().unwrap_or("offline");
-        let volume = status["audio"]["volume"].as_u64().map_or("--".into(), |v| format!("{v}"));
-        text(&format!("battery {battery}   {network}   volume {volume}"), 20, 16, 18, DIM);
+        fonts.text(&status_line, 20, 16, 18.0, DIM);
         if other_audio {
-            text("music elsewhere", 470, 16, 18, DIM);
+            fonts.text(ELSEWHERE, 470, 16, 18.0, DIM);
         }
         for (index, tile) in tiles.iter().enumerate() {
             let (column, row) = ((index % COLUMNS) as i32, (index / COLUMNS) as i32);
@@ -189,15 +275,13 @@ unsafe fn draw(tiles: &mut [Tile], focus: usize, status: &Value, picks: &[Pick],
                 let dest = rl::Rectangle { x: x as f32 + 38.0, y: y as f32 + 10.0, width: 64.0, height: 64.0 };
                 rl::DrawTexturePro(icon, source, dest, rl::Vector2 { x: 0.0, y: 0.0 }, 0.0, rl::Color { r: 255, g: 255, b: 255, a: 255 });
             }
-            let name: String = tile.name.chars().take(14).collect();
-            text(&name, x + 10, y + 86, 18, INK);
+            fonts.text(&fonts.fit(&tile.name, 124.0, 18.0), x + 10, y + 86, 18.0, INK);
         }
-        if !picks.is_empty() {
-            let names: Vec<&str> = picks.iter().map(|p| p.name.as_str()).collect();
-            text(&format!("From the Store: {}", names.join(" / ")), 20, 404, 16, DIM);
+        if !picks_line.is_empty() {
+            fonts.text(&fonts.fit(&picks_line, 600.0, 16.0), 20, 404, 16.0, DIM);
         }
-        text(message, 20, 426, 16, rl::Color { r: 255, g: 170, b: 120, a: 255 });
-        text("A Play   Y Details   X Store   Start Settings   Select System home", 20, 452, 16, DIM);
+        fonts.text(message, 20, 426, 16.0, WARN);
+        fonts.text(HINTS, 20, 452, 16.0, DIM);
         rl::EndDrawing();
     }
 }

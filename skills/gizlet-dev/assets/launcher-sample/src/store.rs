@@ -1,5 +1,6 @@
 //! The Store's public catalog, which needs no permission: ask `gizlet network site` for the origin
-//! the device uses (gizlet.io or the official mirror its region picked), then its public API.
+//! the device uses (gizlet.io or the official mirror its region picked), then its public API, with
+//! the base system's `curl` as Gizlet OS's own Store does, so the app carries no TLS of its own.
 //! Installing goes through the built-in Store (`system.open("store/detail/KEY")`) or
 //! `gizlet store install LINK`, which asks the person on screen first.
 
@@ -29,8 +30,11 @@ pub fn site() -> String {
 /// The listed apps with the most Fame, at most `limit`.
 pub fn picks(limit: usize) -> Result<Vec<Pick>, String> {
     let url = format!("{}/api/v1/gizlets?kind=app&sort=score&limit={limit}", site());
-    let body = ureq::get(&url).call().map_err(|e| e.to_string())?.body_mut().read_to_string().map_err(|e| e.to_string())?;
-    let catalog: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let out = Command::new("curl").args(["-fsSL", "--max-time", "15", &url]).output().map_err(|e| format!("curl: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("curl: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let catalog: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     Ok(parse(&catalog))
 }
 
