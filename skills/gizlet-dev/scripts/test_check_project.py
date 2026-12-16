@@ -3,6 +3,7 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import stat
@@ -295,6 +296,9 @@ payload = "port.sqfs"
         for platform, runner, entry, extra in (
             ("nes", "github.com/gizlet/runtime-retroarch", "rom/game.nes", 'args = ["--core", "nestopia"]\n'),
             ("psp", "github.com/gizlet/runtime-ppsspp", "rom/game.elf", ""),
+            ("dc", "github.com/gizlet/runtime-flycast", "rom/game.cdi", ""),
+            ("naomi", "github.com/gizlet/runtime-flycast", "rom/game.zip", ""),
+            ("atomiswave", "github.com/gizlet/runtime-flycast", "rom/game.zip", ""),
         ):
             with self.subTest(platform=platform):
                 toml = f"""\
@@ -1501,6 +1505,640 @@ class CheckProjectPermissionsTests(unittest.TestCase):
         code, errors, warnings, out = self.check(["status.read"], ["status.read"])
         self.assertEqual(errors, [], out)
         self.assertIn('a launcher lists the apps with "apps.read"', "\n".join(warnings), out)
+
+
+def run_test_detect_cli(project_dir, scan_path, *extra_args):
+    cmd = [sys.executable, str(SCRIPT), "--test-detect", str(scan_path), *extra_args, str(project_dir)]
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+class CheckProjectSchema5Tests(unittest.TestCase):
+    def _base_app_toml(self, extra_toml, top_extra=""):
+        return (
+            'id = "io.gizlet.pm-demo"\n'
+            'name = "Schema 5 Demo"\n'
+            'version = "0.1.0"\n'
+            'kind = "app"\n'
+            'category = "game"\n'
+            + top_extra
+            + 'subcategories = ["action"]\n'
+            'description = "A Schema 5 demo exercising local asset slots, optional DLCs, and detect rules."\n'
+            'color = "#2d5a7b"\n'
+            'runtime = 1\n'
+            'icon = "store/icon.png"\n'
+            'cover = "store/cover.png"\n'
+            'screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]\n\n'
+            '[descriptions]\n'
+            'zh-CN = "测试 Schema 5 本地资源槽位、可选 DLC 与检测规则的示例应用。"\n\n'
+            '[about]\n'
+            'en = "store/about.en.md"\n'
+            'zh-CN = "store/about.zh-CN.md"\n\n'
+            '[[controls]]\n'
+            'button = "a"\n'
+            'action = "Confirm"\n\n'
+            + extra_toml
+        )
+
+    def test_valid_schema5_portmaster_shell_with_optional_dlc_and_rom_shell(self):
+        # 1) PortMaster shell with download=false root slot + hosted optional DLC (required=false)
+        pm_toml = self._base_app_toml(
+            '[[assets]]\n'
+            'name = "gamedata"\n'
+            'title = "Game Data"\n'
+            'titles = { zh-CN = "游戏数据" }\n'
+            'mount = ""\n'
+            'kind = "dir"\n'
+            'download = false\n'
+            'required = true\n\n'
+            '[[assets.detect]]\n'
+            'steam_app_id = 12120\n'
+            'dirs = ["gtasa", "gtasa_zh", "GTA San Andreas"]\n'
+            'files = ["libGTASA.so", "CINFO.BIN"]\n'
+            'exclude = ["demo.flag"]\n'
+            'checks = [{ file = "CINFO.BIN", min_bytes = 16, contains = "GTA", head_bytes = 4096 }]\n\n'
+            '[[assets]]\n'
+            'name = "zh-patch"\n'
+            'title = "Chinese UI Pack"\n'
+            'titles = { zh-CN = "简体中文扩展包" }\n'
+            'mount = "patches/zh"\n'
+            'download = true\n'
+            'required = false\n\n'
+            '[[packages]]\n'
+            'target = "aarch64-unknown-linux-gnu"\n'
+            'tier = "lite"\n'
+            'runner = "github.com/gizlet/runtime-pm"\n'
+            'entry = "port.sh"\n'
+            'assets = ["gamedata", "zh-patch"]\n',
+            top_extra='platform = "portmaster"\n',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, pm_toml)
+            _, dlc_sz, dlc_sha = write_gzla(
+                tmp,
+                "io.gizlet.pm-demo-assets-zh-patch.gzla",
+                {"schema": 1, "id": "io.gizlet.pm-demo", "name": "zh-patch", "mount": "patches/zh"},
+                {"font.ttf": b"TTFDATA"},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.pm-demo-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 5,
+                    "kind": "app",
+                    "platform": "portmaster",
+                    "id": "io.gizlet.pm-demo",
+                    "name": "Schema 5 Demo",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "runner": "github.com/gizlet/runtime-pm",
+                    "entry": "port.sh",
+                    "assets": [
+                        {
+                            "name": "gamedata",
+                            "title": "Game Data",
+                            "titles": {"zh-CN": "游戏数据"},
+                            "kind": "dir",
+                            "mount": "",
+                            "download": False,
+                            "required": True,
+                            # Omit default head_bytes = 4096 to verify normalization parity with check.ts.
+                            "detect": [
+                                {
+                                    "steam_app_id": 12120,
+                                    "dirs": ["gtasa", "gtasa_zh", "GTA San Andreas"],
+                                    "files": ["libGTASA.so", "CINFO.BIN"],
+                                    "exclude": ["demo.flag"],
+                                    "checks": [{"file": "CINFO.BIN", "min_bytes": 16, "contains": "GTA"}],
+                                }
+                            ],
+                        },
+                        {
+                            "name": "zh-patch",
+                            "title": "Chinese UI Pack",
+                            "titles": {"zh-CN": "简体中文扩展包"},
+                            "kind": "dir",
+                            "mount": "patches/zh",
+                            "download": True,
+                            "required": False,
+                            "size": dlc_sz,
+                            "sha256": dlc_sha,
+                        },
+                    ],
+                },
+                {"port.sh": b"#!/bin/sh\necho ok\n"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+        # 2) Single-file ROM shell: runner + entry targeting download=false file mount (no ROM in .gzl, no .gzla!)
+        rom_toml = self._base_app_toml(
+            '[[assets]]\n'
+            'name = "rom"\n'
+            'title = "GBA ROM"\n'
+            'mount = "rom/castlevania.gba"\n'
+            'kind = "file"\n'
+            'download = false\n'
+            'required = true\n\n'
+            '[[assets.detect]]\n'
+            'extensions = [".gba"]\n'
+            'checks = [\n'
+            '  { offset = 160, equals = "CASTLEVANIA2" },\n'
+            '  { offset = 172, equals = ["A2CE", "A2CJ", "A2CP"] },\n'
+            ']\n\n'
+            '[[packages]]\n'
+            'target = "aarch64-unknown-linux-gnu"\n'
+            'tier = "lite"\n'
+            'runner = "github.com/gizlet/runtime-rag"\n'
+            'entry = "rom/castlevania.gba"\n'
+            'args = ["--core", "mgba"]\n'
+            'assets = ["rom"]\n',
+            top_extra='platform = "gba"\n',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, rom_toml)
+            write_gzl(
+                tmp,
+                "io.gizlet.pm-demo-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 5,
+                    "kind": "app",
+                    "platform": "gba",
+                    "id": "io.gizlet.pm-demo",
+                    "name": "Schema 5 Demo",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "runner": "github.com/gizlet/runtime-rag",
+                    "entry": "rom/castlevania.gba",
+                    "args": ["--core", "mgba"],
+                    "assets": [
+                        {
+                            "name": "rom",
+                            "title": "GBA ROM",
+                            "kind": "file",
+                            "mount": "rom/castlevania.gba",
+                            "download": False,
+                            "required": True,
+                            "detect": [
+                                {
+                                    "extensions": [".gba"],
+                                    "checks": [
+                                        {"offset": 160, "equals": "CASTLEVANIA2"},
+                                        {"offset": 172, "equals": ["A2CE", "A2CJ", "A2CP"]},
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                },
+                {},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+    def test_minimal_schema_auto_selection_4_vs_5(self):
+        # One package uses only pure Schema 4 slot -> must be schema 4; second adds Schema 5 optional DLC -> must be schema 5.
+        toml = self._base_app_toml(
+            '[[assets]]\nname = "common"\nmount = "assets"\n\n'
+            '[[assets]]\nname = "hd"\nmount = "assets/hd"\ntitle = "HD Pack"\nrequired = false\n\n'
+            '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/game"\nassets = ["common"]\n\n'
+            '[[packages]]\ntarget = "wasm32-unknown-emscripten"\ntier = "full"\nentry = "index.html"\nassets = ["common", "hd"]\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            _, c_sz, c_sha = write_gzla(
+                tmp,
+                "io.gizlet.pm-demo-assets-common.gzla",
+                {"schema": 1, "id": "io.gizlet.pm-demo", "name": "common", "mount": "assets"},
+                {"base.dat": b"BASE"},
+            )
+            _, h_sz, h_sha = write_gzla(
+                tmp,
+                "io.gizlet.pm-demo-assets-hd.gzla",
+                {"schema": 1, "id": "io.gizlet.pm-demo", "name": "hd", "mount": "assets/hd"},
+                {"hd.dat": b"HD"},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.pm-demo-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 4,
+                    "kind": "app",
+                    "id": "io.gizlet.pm-demo",
+                    "name": "Schema 5 Demo",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/game",
+                    "assets": [{"name": "common", "mount": "assets", "size": c_sz, "sha256": c_sha}],
+                },
+                {"bin/game": b"\x7fELF"},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.pm-demo-0.1.0-wasm32-unknown-emscripten-full.gzl",
+                {
+                    "schema": 5,
+                    "kind": "app",
+                    "id": "io.gizlet.pm-demo",
+                    "name": "Schema 5 Demo",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "wasm32-unknown-emscripten",
+                    "tier": "full",
+                    "entry": "index.html",
+                    "assets": [
+                        {"name": "common", "mount": "assets", "kind": "dir", "download": True, "required": True, "size": c_sz, "sha256": c_sha},
+                        {"name": "hd", "title": "HD Pack", "mount": "assets/hd", "kind": "dir", "download": True, "required": False, "size": h_sz, "sha256": h_sha},
+                    ],
+                },
+                {"index.html": b"<!doctype html>"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+            # Using schema 4 on the Schema 5 package must fail.
+            write_gzl(
+                tmp,
+                "io.gizlet.pm-demo-0.1.0-wasm32-unknown-emscripten-full.gzl",
+                {
+                    "schema": 4,
+                    "kind": "app",
+                    "id": "io.gizlet.pm-demo",
+                    "name": "Schema 5 Demo",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "wasm32-unknown-emscripten",
+                    "tier": "full",
+                    "entry": "index.html",
+                    "assets": [
+                        {"name": "common", "mount": "assets", "size": c_sz, "sha256": c_sha},
+                        {"name": "hd", "mount": "assets/hd", "size": h_sz, "sha256": h_sha},
+                    ],
+                },
+                {"index.html": b"<!doctype html>"},
+            )
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            self.assertIn("must use schema 5", "\n".join(errors), out)
+
+    def test_reject_invalid_schema5_toml_rules_and_overlapping_mounts(self):
+        bad_toml = self._base_app_toml(
+            # 0: kind="file" with empty mount, bad download/required/title/titles, >4 detect rules
+            '[[assets]]\n'
+            'name = "badfile"\n'
+            'kind = "file"\n'
+            'download = "no"\n'
+            'required = 1\n'
+            'title = ""\n'
+            'titles = { "bad_lang!" = "ok" }\n'
+            '[[assets.detect]]\n'
+            'extensions = [".GBA", ".gba", ".gba"]\n'
+            'files = ["wrong.bin"]\n'
+            'sha256 = ["not-a-sha"]\n'
+            'checks = [\n'
+            '  { file = "forbidden.bin", min_bytes = 20, max_bytes = 10 },\n'
+            '  { offset = 10 },\n'
+            '  { head_bytes = 128 },\n'
+            '  { contains = "ok", head_bytes = 999999 },\n'
+            '  {},\n'
+            ']\n\n'
+            # 1: kind="dir" with bad detect fields, check file not in files, bad offset/equals
+            '[[assets]]\n'
+            'name = "baddir"\n'
+            'mount = "data"\n'
+            'kind = "dir"\n'
+            'download = false\n'
+            '[[assets.detect]]\n'
+            'extensions = [".nes"]\n'
+            'steam_app_id = 0\n'
+            'dirs = ["bad/seg"]\n'
+            'files = ["a.bin", "a.bin"]\n'
+            'root = "../escape"\n'
+            'checks = [\n'
+            '  { file = "not-in-files.bin", offset = 2000000, equals = ["x", "x"] },\n'
+            '  { file = "a.bin" },\n'
+            ']\n\n'
+            # 2: overlapping local mount with baddir ("data" vs "data/sub")
+            '[[assets]]\n'
+            'name = "overlap"\n'
+            'mount = "data/sub"\n'
+            'download = false\n\n'
+            '[[packages]]\n'
+            'target = "aarch64-unknown-linux-gnu"\n'
+            'tier = "lite"\n'
+            'runner = "github.com/gizlet/runtime-pm"\n'
+            'entry = "port.sh"\n'
+            'assets = ["badfile", "baddir", "overlap"]\n',
+            top_extra='platform = "portmaster"\n',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, bad_toml)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            for snippet in (
+                'assets[0].mount must be a non-empty relative path when kind = "file"',
+                "assets[0].download must be true or false",
+                "assets[0].required must be true or false",
+                "assets[0].title must be a non-empty string",
+                "assets[0].titles.bad_lang! is not a language tag",
+                'assets[0].detect[0].files is only allowed when kind = "dir"',
+                'assets[0].detect[0].extensions[0] ".GBA" must be a lowercase dot-prefixed extension',
+                'assets[0].detect[0].extensions lists ".gba" twice',
+                "assets[0].detect[0].sha256[0] must be 64 lowercase hex characters",
+                "assets[0].detect[0].checks must be a list of at most 4 checks",
+                'assets[1].detect[0].extensions is only allowed when kind = "file"',
+                "assets[1].detect[0].steam_app_id must be a positive integer",
+                'assets[1].detect[0].dirs[0] "bad/seg" must be a single-segment directory name',
+                'assets[1].detect[0].files lists "a.bin" twice',
+                'assets[1].detect[0].root "../escape"',
+                'assets[1].detect[0].checks[0].file "not-in-files.bin" must appear in the rule\'s files list',
+                "assets[1].detect[0].checks[0].offset must be an integer between 0 and 1048576",
+                'assets[1].detect[0].checks[0].equals lists "x" twice',
+                "assets[1].detect[0].checks[1] must specify at least one condition",
+                'locally mountable slots "baddir" (mount "data") and "overlap" (mount "data/sub") have overlapping mount paths',
+            ):
+                self.assertIn(snippet, joined, out)
+
+        # Also check > 4 detect rules and hosted kind = "file" rejection (requires download = false).
+        five_rules = self._base_app_toml(
+            '[[assets]]\nname = "rom"\nmount = "rom/g.gba"\nkind = "file"\ndownload = false\n'
+            + "".join('[[assets.detect]]\nextensions = [".gba"]\n' for _ in range(5))
+            + '[[assets]]\nname = "hostedfile"\nmount = "rom/h.gba"\nkind = "file"\n\n'
+            + '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nrunner = "github.com/gizlet/runtime-rag"\nentry = "rom/g.gba"\nassets = ["rom", "hostedfile"]\n',
+            top_extra='platform = "gba"\n',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, five_rules)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn("assets[0].detect must be a list of at most 4 rules", joined, out)
+            self.assertIn('assets[1]: kind = "file" requires download = false', joined, out)
+
+    def test_reject_gzla_and_size_sha256_on_download_false_and_mount_collision(self):
+        toml = self._base_app_toml(
+            '[[assets]]\n'
+            'name = "rom"\n'
+            'mount = "rom/game.gba"\n'
+            'kind = "file"\n'
+            'download = false\n'
+            'required = true\n\n'
+            '[[packages]]\n'
+            'target = "aarch64-unknown-linux-gnu"\n'
+            'tier = "lite"\n'
+            'runner = "github.com/gizlet/runtime-rag"\n'
+            'entry = "rom/game.gba"\n'
+            'assets = ["rom"]\n',
+            top_extra='platform = "gba"\n',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            # Unexpected .gzla for a download = false slot.
+            write_gzla(
+                tmp,
+                "io.gizlet.pm-demo-assets-rom.gzla",
+                {"schema": 1, "id": "io.gizlet.pm-demo", "name": "rom", "mount": "rom/game.gba"},
+                {"dummy.bin": b"BAD"},
+            )
+            # Manifest illegally has size + sha256 on download = false slot, AND .gzl has colliding path rom/game.gba!
+            write_gzl(
+                tmp,
+                "io.gizlet.pm-demo-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 5,
+                    "kind": "app",
+                    "platform": "gba",
+                    "id": "io.gizlet.pm-demo",
+                    "name": "Schema 5 Demo",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "runner": "github.com/gizlet/runtime-rag",
+                    "entry": "rom/game.gba",
+                    "assets": [
+                        {
+                            "name": "rom",
+                            "kind": "file",
+                            "mount": "rom/game.gba",
+                            "download": False,
+                            "required": True,
+                            "size": 123,
+                            "sha256": "a" * 64,
+                        }
+                    ],
+                },
+                {"rom/game.gba": b"CLASH"},
+            )
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn("download = false and must not be packed or uploaded as a .gzla", joined, out)
+            self.assertIn("has download = false and must not include size or sha256", joined, out)
+            self.assertIn('local asset slot "rom" mount "rom/game.gba" collides with "rom/game.gba"', joined, out)
+
+        # Native non-runner app CANNOT put its binary entry inside a download=false slot,
+        # and a package with no assets CANNOT declare schema = 5.
+        native_toml = self._base_app_toml(
+            '[[assets]]\nname = "data"\nmount = ""\ndownload = false\n\n'
+            '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/game"\nassets = ["data"]\n\n'
+            '[[packages]]\ntarget = "wasm32-unknown-emscripten"\ntier = "full"\nentry = "index.html"\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, native_toml)
+            write_gzl(
+                tmp,
+                "io.gizlet.pm-demo-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 5,
+                    "kind": "app",
+                    "id": "io.gizlet.pm-demo",
+                    "name": "Schema 5 Demo",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/game",
+                    "assets": [{"name": "data", "kind": "dir", "mount": "", "download": False, "required": True}],
+                },
+                {},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.pm-demo-0.1.0-wasm32-unknown-emscripten-full.gzl",
+                {
+                    "schema": 5,
+                    "kind": "app",
+                    "id": "io.gizlet.pm-demo",
+                    "name": "Schema 5 Demo",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "wasm32-unknown-emscripten",
+                    "tier": "full",
+                    "entry": "index.html",
+                },
+                {"index.html": b"<!doctype html>"},
+            )
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn('missing entry file "bin/game"', joined, out)
+            self.assertIn("has schema 5 in manifest.json, which requires non-empty assets", joined, out)
+
+    def test_detect_cli_dir_file_zip_sfx_and_guards(self):
+        rom_payload = b"\x00" * 160 + b"CASTLEVANIA2" + b"A2CJ" + b"\x01" * 1024
+        rom_sha = hashlib.sha256(rom_payload).hexdigest()
+        rom_head_sha = hashlib.sha256(rom_payload[:65536]).hexdigest()
+
+        toml = self._base_app_toml(
+            '[[assets]]\n'
+            'name = "gamedata"\n'
+            'mount = ""\n'
+            'kind = "dir"\n'
+            'download = false\n'
+            '[[assets.detect]]\n'
+            'dirs = ["myport"]\n'
+            'files = ["game.exe", "sub/data.bin"]\n'
+            'exclude = ["demo.txt"]\n'
+            'root = "sub"\n'
+            'checks = [\n'
+            '  { file = "game.exe", zip_entries = ["main.lua", "conf.lua"] },\n'
+            '  { file = "sub/data.bin", min_bytes = 8, max_bytes = 128, contains = "MAGIC_HDR", head_bytes = 64 },\n'
+            ']\n\n'
+            '[[assets]]\n'
+            'name = "rom"\n'
+            'mount = "rom/aos.gba"\n'
+            'kind = "file"\n'
+            'download = false\n'
+            '[[assets.detect]]\n'
+            'extensions = [".gba"]\n'
+            f'sha256 = ["{rom_sha}"]\n'
+            'checks = [\n'
+            '  { offset = 160, equals = "CASTLEVANIA2" },\n'
+            '  { offset = 172, equals = ["A2CE", "A2CJ"] },\n'
+            f'  {{ head_sha256 = ["{rom_head_sha}"] }},\n'
+            ']\n\n'
+            '[[packages]]\n'
+            'target = "aarch64-unknown-linux-gnu"\n'
+            'tier = "lite"\n'
+            'runner = "github.com/gizlet/runtime-pm"\n'
+            'entry = "port.sh"\n'
+            'assets = ["gamedata", "rom"]\n',
+            top_extra='platform = "portmaster"\n',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            proj.mkdir()
+            init_project(proj, toml)
+
+            scan_root = Path(tmp) / "tf2"
+            # 1) Valid dir inside ports/MyPort (case-insensitive) with SFX PE+ZIP game.exe
+            good_dir = scan_root / "ports" / "MyPort"
+            (good_dir / "SUB").mkdir(parents=True)
+            (good_dir / "SUB" / "DATA.BIN").write_bytes(b"prefix-MAGIC_HDR-payload")
+            zip_buf = io.BytesIO()
+            with zipfile.ZipFile(zip_buf, "w") as z:
+                z.writestr("main.lua", b"print('hi')")
+                z.writestr("conf.lua", b"function love.conf() end")
+            # Prepend fake PE executable stub so game.exe is a self-extracting ZIP like Balatro.exe!
+            (good_dir / "GAME.EXE").write_bytes(b"MZ" + b"\x90" * 510 + zip_buf.getvalue())
+
+            # 2) Excluded dir (has demo.txt) -> must NOT match
+            excl_dir = scan_root / "ports" / "MyPortDemo"
+            (excl_dir / "sub").mkdir(parents=True)
+            (excl_dir / "sub" / "data.bin").write_bytes(b"prefix-MAGIC_HDR-payload")
+            (excl_dir / "game.exe").write_bytes(b"MZ" + b"\x90" * 510 + zip_buf.getvalue())
+            (excl_dir / "demo.txt").write_bytes(b"demo")
+
+            # 3) Valid single-ROM .zip (with non-ASCII Chinese filename + extra readme.txt)
+            gba_dir = scan_root / "gba"
+            gba_dir.mkdir(parents=True)
+            with zipfile.ZipFile(gba_dir / "恶魔城.zip", "w", compression=zipfile.ZIP_DEFLATED) as z:
+                z.writestr("readme.txt", b"info")
+                z.writestr("恶魔城 晓月圆舞曲.GBA", rom_payload)
+
+            # 4) Multi-ROM .zip (2 .gba entries) -> must NOT match
+            with zipfile.ZipFile(gba_dir / "multi.zip", "w") as z:
+                z.writestr("a.gba", rom_payload)
+                z.writestr("b.gba", rom_payload)
+
+            # 5) Nested .zip inside .zip -> must NOT match
+            with zipfile.ZipFile(gba_dir / "nested.zip", "w") as z:
+                z.writestr("a.gba", rom_payload)
+                z.writestr("inner.zip", b"PK\x05\x06" + b"\x00" * 18)
+
+            # 6) Symlink inside .zip -> must NOT match
+            with zipfile.ZipFile(gba_dir / "symlink.zip", "w") as z:
+                z.writestr("a.gba", rom_payload)
+                zi = zipfile.ZipInfo("link.txt")
+                zi.create_system = 3
+                zi.external_attr = 0o120777 << 16
+                z.writestr(zi, b"a.gba")
+
+            # 7) Bare file with uppercase extension .GBA + sibling .srm -> bare .GBA matches, .srm ignored
+            (gba_dir / "BARE.GBA").write_bytes(rom_payload)
+            (gba_dir / "BARE.srm").write_bytes(rom_payload)
+
+            # 8) Symlink on disk -> must be skipped
+            (gba_dir / "sym.gba").symlink_to(gba_dir / "BARE.GBA")
+
+            res = run_test_detect_cli(proj, scan_root, "--json")
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            data = json.loads(res.stdout)
+            by_slot = {s["name"]: s for s in data["slots"]}
+
+            # Directory slot matched only MyPort (not MyPortDemo), with resolved root="SUB"
+            self.assertEqual(len(by_slot["gamedata"]["matches"]), 1, data)
+            self.assertEqual(Path(by_slot["gamedata"]["matches"][0]["path"]).name, "MyPort")
+            self.assertEqual(by_slot["gamedata"]["matches"][0]["root"], "SUB")
+
+            # File slot matched exact 2 valid targets (恶魔城.zip + BARE.GBA), rejecting multi/nested/symlink/.srm/disk-symlink
+            rom_matches = by_slot["rom"]["matches"]
+            self.assertEqual(len(rom_matches), 2, rom_matches)
+            matched_names = {(Path(m["path"]).name, m.get("zip_entry")) for m in rom_matches}
+            self.assertEqual(
+                matched_names,
+                {
+                    ("BARE.GBA", None),
+                    ("恶魔城.zip", "恶魔城 晓月圆舞曲.GBA"),
+                },
+            )
+
+            # Single-file scan directly against 恶魔城.zip with --slot rom
+            res_single = run_test_detect_cli(proj, gba_dir / "恶魔城.zip", "--slot", "rom")
+            self.assertEqual(res_single.returncode, 0, res_single.stderr + res_single.stdout)
+            self.assertIn("恶魔城 晓月圆舞曲.GBA", res_single.stdout)
+
+            # Empty directory -> exits 1 (NO MATCH)
+            empty_dir = Path(tmp) / "empty"
+            empty_dir.mkdir()
+            res_empty = run_test_detect_cli(proj, empty_dir)
+            self.assertEqual(res_empty.returncode, 1, res_empty.stdout)
+            self.assertIn("NO MATCH", res_empty.stdout)
+
+            # Zip-bomb guard: entry with declared uncompressed size > 64 MiB must be rejected without inflating.
+            spec_mod = importlib.util.spec_from_file_location("asset_detect_mod", SCRIPT.with_name("asset_detect.py"))
+            assert spec_mod and spec_mod.loader
+            ad = importlib.util.module_from_spec(spec_mod)
+            spec_mod.loader.exec_module(ad)
+            with mock.patch.object(ad, "MAX_ZIP_ROM_BYTES", 512):
+                report_capped = ad.scan_detect_rules(
+                    [{"name": "rom", "kind": "file", "mount": "rom/aos.gba", "download": False, "required": True, "detect": [{"extensions": [".gba"], "checks": [{"offset": 160, "equals": "CASTLEVANIA2"}]}]}],
+                    gba_dir / "恶魔城.zip",
+                )
+                self.assertEqual(report_capped["slots"][0]["matches"], [])
 
 
 if __name__ == "__main__":
