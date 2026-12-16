@@ -880,5 +880,532 @@ class MockStoreTests(unittest.TestCase):
                         os.environ[k] = v
 
 
+class Schema5PatchedZipAndPackTests(unittest.TestCase):
+    def test_patched_zip_schema5_emits_metadata_omits_local_size_sha_and_noop_on_reopen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = make_gzl(Path(tmp) / "pm.gzl", app_id="io.gizlet.pm-demo", version="0.1.0", compress=True)
+            resolved = [
+                {
+                    "name": "gamedata",
+                    "title": "Game Data",
+                    "titles": {"zh-CN": "游戏数据"},
+                    "kind": "dir",
+                    "mount": "",
+                    "download": False,
+                    "required": True,
+                    "detect": [{"dirs": ["gtasa", "gtasa_zh"], "files": ["libGTASA.so", "CINFO.BIN"]}],
+                },
+                {
+                    "name": "zh-patch",
+                    "title": "Chinese UI",
+                    "titles": {"zh-CN": "简体中文扩展包"},
+                    "kind": "dir",
+                    "mount": "patches/zh",
+                    "download": True,
+                    "required": False,
+                    "size": 4096,
+                    "sha256": "e" * 64,
+                },
+            ]
+            patched = MOD.PatchedZip.open(p, "0.1.0-dev.12", resolved)
+            self.assertTrue(patched.patched)
+            self.assertTrue(patched.patched_assets)
+            self.assertEqual(patched.target_schema, 5)
+            assembled = patched.read_range(0, patched.size)
+            self.assertEqual(hashlib.sha256(assembled).hexdigest(), patched.sha256)
+
+            with zipfile.ZipFile(io.BytesIO(assembled)) as z:
+                self.assertIsNone(z.testzip())
+                manifest = json.loads(z.read("manifest.json").decode("utf-8"))
+                self.assertEqual(manifest["schema"], 5)
+                self.assertEqual(manifest["version"], "0.1.0-dev.12")
+                self.assertEqual(len(manifest["assets"]), 2)
+                a0, a1 = manifest["assets"]
+                self.assertEqual(a0["name"], "gamedata")
+                self.assertFalse(a0["download"])
+                self.assertTrue(a0["required"])
+                self.assertEqual(a0["title"], "Game Data")
+                self.assertEqual(a0["titles"], {"zh-CN": "游戏数据"})
+                self.assertEqual(a0["detect"][0]["files"], ["libGTASA.so", "CINFO.BIN"])
+                self.assertNotIn("size", a0)
+                self.assertNotIn("sha256", a0)
+
+                self.assertEqual(a1["name"], "zh-patch")
+                self.assertTrue(a1["download"])
+                self.assertFalse(a1["required"])
+                self.assertEqual(a1["size"], 4096)
+                self.assertEqual(a1["sha256"], "e" * 64)
+
+            # Re-opening with identical version + resolved assets is a strict no-op.
+            p2 = Path(tmp) / "pm_v5.gzl"
+            p2.write_bytes(assembled)
+            noop = MOD.PatchedZip.open(p2, "0.1.0-dev.12", resolved)
+            self.assertFalse(noop.patched)
+            self.assertFalse(noop.patched_assets)
+            self.assertEqual(noop.sha256, patched.sha256)
+
+            # Authoritative replacement by default: dropping the download=false slot and leaving only
+            # plain Schema 4 slots removes the deleted slot and auto-downgrades schema 5 -> 4.
+            downgraded = MOD.PatchedZip.open(
+                p2,
+                "0.1.0-dev.13",
+                [{"name": "zh-patch", "mount": "patches/zh", "size": 8192, "sha256": "f" * 64}],
+            )
+            self.assertTrue(downgraded.patched)
+            self.assertEqual(downgraded.target_schema, 4)
+            with zipfile.ZipFile(io.BytesIO(downgraded.read_range(0, downgraded.size))) as z:
+                m_down = json.loads(z.read("manifest.json").decode("utf-8"))
+                self.assertEqual(m_down["schema"], 4)
+                self.assertEqual(
+                    m_down["assets"],
+                    [{"name": "zh-patch", "mount": "patches/zh", "size": 8192, "sha256": "f" * 64}],
+                )
+
+            # Explicit opt-in merge_hosted_only=True preserves download=false slot intact while updating hosted DLC hash.
+            partial = MOD.PatchedZip.open(
+                p2,
+                "0.1.0-dev.14",
+                [{"name": "zh-patch", "mount": "patches/zh", "download": True, "size": 8192, "sha256": "f" * 64}],
+                merge_hosted_only=True,
+            )
+            self.assertTrue(partial.patched)
+            self.assertEqual(partial.target_schema, 5)
+            with zipfile.ZipFile(io.BytesIO(partial.read_range(0, partial.size))) as z:
+                m2 = json.loads(z.read("manifest.json").decode("utf-8"))
+                self.assertEqual(m2["schema"], 5)
+                self.assertEqual(len(m2["assets"]), 2)
+                self.assertEqual(m2["assets"][0]["name"], "gamedata")
+                self.assertFalse(m2["assets"][0]["download"])
+                self.assertNotIn("size", m2["assets"][0])
+                self.assertEqual(m2["assets"][1]["sha256"], "f" * 64)
+                self.assertEqual(m2["assets"][1]["size"], 8192)
+                self.assertFalse(m2["assets"][1]["required"])
+
+            # merge_hosted_only=True rejects non-hosted or unknown slot names.
+            with self.assertRaises(MOD.Failure):
+                MOD.PatchedZip.open(
+                    p2,
+                    "0.1.0-dev.15",
+                    [{"name": "gamedata", "mount": "", "download": False}],
+                    merge_hosted_only=True,
+                )
+
+    def test_pack_assets_skips_download_false_and_packs_optional_dlc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "gizlet.toml").write_text(
+                'id = "io.gizlet.pm-demo"\nname = "PM Demo"\nversion = "0.1.0"\n'
+                'hosted = "gizlet.io/alice/pm-demo"\n\n'
+                '[[assets]]\nname = "gamedata"\nmount = ""\nkind = "dir"\ndownload = false\nrequired = true\n'
+                '[[assets.detect]]\ndirs = ["demo"]\nfiles = ["data.bin"]\n\n'
+                '[[assets]]\nname = "zh-patch"\ntitle = "Chinese UI"\nmount = "patches/zh"\ndownload = true\nrequired = false\n\n'
+                '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nrunner = "github.com/gizlet/runtime-pm"\nentry = "port.sh"\nassets = ["gamedata", "zh-patch"]\n',
+                encoding="utf-8",
+            )
+            (root / "patches" / "zh").mkdir(parents=True)
+            (root / "patches" / "zh" / "ui.txt").write_text("中文界面\n", encoding="utf-8")
+
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rc = MOD.main(["--project", str(root), "pack-assets", "--json"])
+            self.assertEqual(rc, 0, stderr.getvalue())
+            self.assertIn("Skipping local-only asset slot 'gamedata'", stderr.getvalue())
+            packed = json.loads(stdout.getvalue())
+            self.assertEqual(len(packed), 1)
+            self.assertEqual(packed[0]["name"], "zh-patch")
+            self.assertTrue((root / "dist" / "io.gizlet.pm-demo-assets-zh-patch.gzla").is_file())
+            self.assertFalse((root / "dist" / "io.gizlet.pm-demo-assets-gamedata.gzla").exists())
+
+            # Passing --source for a download = false slot must fail cleanly.
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_bad = MOD.main(["--project", str(root), "pack-assets", "--source", f"gamedata={root}"])
+            self.assertEqual(rc_bad, 1)
+            self.assertIn("download = false", err_buf.getvalue())
+
+            # Local-only project (all slots download=false) prints message + [] with --json and exits 0.
+            local_only = Path(tmp) / "rom-only"
+            local_only.mkdir()
+            (local_only / "gizlet.toml").write_text(
+                'id = "io.gizlet.s.aos"\nname = "AoS"\nversion = "0.1.0"\n'
+                'hosted = "gizlet.io/alice/aos"\n\n'
+                '[[assets]]\nname = "rom"\nmount = "rom/aos.gba"\nkind = "file"\ndownload = false\nrequired = true\n'
+                '[[assets.detect]]\nextensions = [".gba"]\n\n'
+                '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nrunner = "github.com/gizlet/runtime-rag"\nentry = "rom/aos.gba"\nassets = ["rom"]\n',
+                encoding="utf-8",
+            )
+            out2, err2 = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2):
+                rc2 = MOD.main(["--project", str(local_only), "pack-assets", "--json"])
+            self.assertEqual(rc2, 0, err2.getvalue())
+            self.assertEqual(json.loads(out2.getvalue()), [])
+            self.assertIn("Skipping local-only asset slot 'rom'", err2.getvalue())
+
+    def test_publish_test_detect_subcommand_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "proj"
+            root.mkdir()
+            rom_bytes = b"\x00" * 160 + b"CASTLEVANIA2A2CJ" + b"\x00" * 256
+            (root / "gizlet.toml").write_text(
+                'id = "io.gizlet.s.aos"\nname = "Castlevania AoS"\nversion = "0.1.0"\n'
+                '[[assets]]\nname = "rom"\nmount = "rom/aos.gba"\nkind = "file"\ndownload = false\nrequired = true\n'
+                '[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ offset = 160, equals = "CASTLEVANIA2" }, { offset = 172, equals = ["A2CJ", "A2CE"] }]\n\n'
+                '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nrunner = "github.com/gizlet/runtime-rag"\nentry = "rom/aos.gba"\nassets = ["rom"]\n',
+                encoding="utf-8",
+            )
+            roms = Path(tmp) / "roms"
+            roms.mkdir()
+            with zipfile.ZipFile(roms / "aos.zip", "w", compression=zipfile.ZIP_DEFLATED) as z:
+                z.writestr("Castlevania.gba", rom_bytes)
+
+            # Ensure offline execution works even with no API key / no config.
+            old_key = os.environ.pop("GIZLET_API_KEY", None)
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = MOD.main(["--project", str(root), "test-detect", str(roms), "--json"])
+                self.assertEqual(rc, 0)
+                parsed = json.loads(out.getvalue())
+                self.assertEqual(len(parsed["slots"][0]["matches"]), 1)
+                self.assertEqual(parsed["slots"][0]["matches"][0]["zip_entry"], "Castlevania.gba")
+
+                empty = Path(tmp) / "empty"
+                empty.mkdir()
+                out_miss = io.StringIO()
+                with contextlib.redirect_stdout(out_miss):
+                    rc_miss = MOD.main(["--project", str(root), "test-detect", str(empty)])
+                self.assertEqual(rc_miss, 1)
+                self.assertIn("NO MATCH", out_miss.getvalue())
+            finally:
+                if old_key is not None:
+                    os.environ["GIZLET_API_KEY"] = old_key
+
+
+class Schema5UploadTests(unittest.TestCase):
+    def setUp(self):
+        self.open_bodies: list[dict] = []
+        self.registered_packages: list[dict] = []
+        self.blob_parts: dict[tuple[str, int], bytes] = {}
+        self.mode = "mixed"  # "mixed" (local + optional DLC) or "local_only"
+        self.build_seq = 10
+        self.part_size = 512
+        self.lock = threading.Lock()
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def send_json(self, status: int, data: dict):
+                raw = json.dumps(data).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def read_body(self) -> bytes:
+                length = int(self.headers.get("Content-Length") or "0")
+                return self.rfile.read(length) if length else b""
+
+            def do_GET(self):
+                if self.path.endswith("/manage"):
+                    tag = f"v0.1.0-dev.{outer.build_seq}"
+                    self.send_json(
+                        200,
+                        {
+                            "kind": "hosted",
+                            "repo": "gizlet.io/alice/s5",
+                            "id": "io.gizlet.s5",
+                            "name": "S5",
+                            "next_build": outer.build_seq + 1,
+                            "stable_tag": None,
+                            "dev": tag,
+                            "share_url": "https://gizlet.test/alice/s5",
+                            "latest_art": [],
+                            "latest_reusable_assets": [],
+                            "builds": [
+                                {"build": outer.build_seq, "tag": tag, "status": "ready", "role": "latest", "promotable": True, "platforms": ["gizlet-os"]},
+                            ],
+                        },
+                    )
+                    return
+                self.send_json(404, {"error": {"code": "not_found", "message": self.path}})
+
+            def do_POST(self):
+                raw = self.read_body()
+                body = json.loads(raw) if raw else {}
+                if self.path == "/api/v1/hosted/inspect":
+                    if outer.mode == "mixed":
+                        self.send_json(
+                            200,
+                            {
+                                "id": "io.gizlet.s5",
+                                "version": "0.1.0",
+                                "files": [],
+                                "assets": [
+                                    {
+                                        "name": "gamedata",
+                                        "mount": "",
+                                        "kind": "dir",
+                                        "download": False,
+                                        "required": True,
+                                        "title": "Game Data",
+                                        "titles": {"zh-CN": "游戏数据"},
+                                        "detect": [{"dirs": ["s5"], "files": ["main.bin"]}],
+                                    },
+                                    {
+                                        "name": "zh-patch",
+                                        "mount": "patches/zh",
+                                        "kind": "dir",
+                                        "download": True,
+                                        "required": False,
+                                        "title": "Chinese Pack",
+                                        "file": "io.gizlet.s5-assets-zh-patch.gzla",
+                                    },
+                                ],
+                                "packages": [
+                                    {"target": "aarch64-unknown-linux-gnu", "tier": "lite", "platform": "gizlet-os", "assets": ["gamedata", "zh-patch"], "schema": 5},
+                                ],
+                            },
+                        )
+                    else:
+                        self.send_json(
+                            200,
+                            {
+                                "id": "io.gizlet.s5",
+                                "version": "0.1.0",
+                                "files": [],
+                                "assets": [
+                                    {
+                                        "name": "rom",
+                                        "mount": "rom/game.gba",
+                                        "kind": "file",
+                                        "download": False,
+                                        "required": True,
+                                        "detect": [{"extensions": [".gba"], "checks": [{"offset": 160, "equals": "DEMO"}]}],
+                                    },
+                                ],
+                                "packages": [
+                                    {"target": "aarch64-unknown-linux-gnu", "tier": "lite", "platform": "gizlet-os", "assets": ["rom"], "schema": 5},
+                                ],
+                            },
+                        )
+                    return
+
+                if self.path.endswith("/builds"):
+                    with outer.lock:
+                        outer.open_bodies.append(body)
+                        outer.build_seq += 1
+                        bn = outer.build_seq
+                    if outer.mode == "mixed":
+                        sent = body.get("assets") or []
+                        # Server strictly rejects download=false slots if sent!
+                        for item in sent:
+                            if item.get("name") == "gamedata":
+                                self.send_json(422, {"error": {"code": "extra_asset", "message": "gamedata has download=false"}})
+                                return
+                        dlc = sent[0]
+                        missing_assets = [
+                            {"sha256": dlc["sha256"], "size": dlc["size"], "parts": max(1, (dlc["size"] + outer.part_size - 1) // outer.part_size)}
+                        ]
+                        resolved = [
+                            {
+                                "name": "gamedata",
+                                "mount": "",
+                                "kind": "dir",
+                                "download": False,
+                                "required": True,
+                                "title": "Game Data",
+                                "titles": {"zh-CN": "游戏数据"},
+                                "detect": [{"dirs": ["s5"], "files": ["main.bin"]}],
+                            },
+                            {
+                                "name": "zh-patch",
+                                "mount": "patches/zh",
+                                "kind": "dir",
+                                "download": True,
+                                "required": False,
+                                "title": "Chinese Pack",
+                                "file": "io.gizlet.s5-assets-zh-patch.gzla",
+                                "size": dlc["size"],
+                                "sha256": dlc["sha256"],
+                                "reused": False,
+                            },
+                        ]
+                    else:
+                        if body.get("assets"):
+                            self.send_json(422, {"error": {"code": "extra_asset", "message": "no downloadable assets"}})
+                            return
+                        missing_assets = []
+                        resolved = [
+                            {
+                                "name": "rom",
+                                "mount": "rom/game.gba",
+                                "kind": "file",
+                                "download": False,
+                                "required": True,
+                                "detect": [{"extensions": [".gba"], "checks": [{"offset": 160, "equals": "DEMO"}]}],
+                            }
+                        ]
+                    outer.current_missing_assets = missing_assets
+                    self.send_json(
+                        201,
+                        {
+                            "build": bn,
+                            "version": f"0.1.0-dev.{bn}",
+                            "tag": f"v0.1.0-dev.{bn}",
+                            "status": "reserved",
+                            "part_size": outer.part_size,
+                            "upload_token": f"gzu_s5_{bn}",
+                            "resolved_assets": resolved,
+                            "missing_art": [],
+                            "missing_assets": missing_assets,
+                        },
+                    )
+                    return
+
+                if self.path.endswith(f"/builds/{outer.build_seq}/submit"):
+                    tag = f"v0.1.0-dev.{outer.build_seq}"
+                    self.send_json(
+                        202,
+                        {
+                            "build": outer.build_seq,
+                            "tag": tag,
+                            "status": "checking",
+                            "status_url": f"http://127.0.0.1:{outer.port}/api/v1/gizlets/gizlet.io/alice/s5/releases/{tag}",
+                            "share_url": "https://gizlet.test/alice/s5",
+                        },
+                    )
+                    return
+                self.send_json(404, {"error": {"code": "not_found", "message": self.path}})
+
+            def do_PUT(self):
+                raw = self.read_body()
+                if self.path.endswith(f"/builds/{outer.build_seq}/packages"):
+                    body = json.loads(raw)
+                    outer.registered_packages = body["packages"]
+                    missing = list(outer.current_missing_assets)
+                    for pkg in body["packages"]:
+                        parts = max(1, (pkg["size"] + outer.part_size - 1) // outer.part_size)
+                        missing.append({"sha256": pkg["sha256"], "size": pkg["size"], "parts": parts})
+                    self.send_json(200, {"build": outer.build_seq, "status": "uploading", "part_size": outer.part_size, "missing": missing})
+                    return
+                if f"/builds/{outer.build_seq}/blobs/" in self.path:
+                    tail = self.path.split(f"/builds/{outer.build_seq}/blobs/", 1)[1]
+                    sha, part_s = tail.split("/", 1)
+                    with outer.lock:
+                        outer.blob_parts[(sha, int(part_s))] = raw
+                    self.send_json(201, {"sha256": sha, "size": len(raw)})
+                    return
+                self.send_json(404, {"error": {"code": "not_found", "message": self.path}})
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_upload_schema5_mixed_and_local_only_skips_unhosted_slots(self):
+        old_env = {k: os.environ.get(k) for k in ("GIZLET_SITE", "GIZLET_API_KEY")}
+        try:
+            os.environ["GIZLET_SITE"] = f"http://127.0.0.1:{self.port}"
+            os.environ["GIZLET_API_KEY"] = "gzk_user_key"
+
+            # 1) Mixed: local gamedata (download=false) + optional DLC zh-patch (download=true, required=false)
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "gizlet.toml").write_text(
+                    'id = "io.gizlet.s5"\nname = "S5"\nversion = "0.1.0"\n'
+                    'hosted = "gizlet.io/alice/s5"\n\n'
+                    '[[assets]]\nname = "gamedata"\ntitle = "Game Data"\ntitles = { zh-CN = "游戏数据" }\nmount = ""\nkind = "dir"\ndownload = false\nrequired = true\n'
+                    '[[assets.detect]]\ndirs = ["s5"]\nfiles = ["main.bin"]\n\n'
+                    '[[assets]]\nname = "zh-patch"\ntitle = "Chinese Pack"\nmount = "patches/zh"\ndownload = true\nrequired = false\n\n'
+                    '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nrunner = "github.com/gizlet/runtime-pm"\nentry = "port.sh"\nassets = ["gamedata", "zh-patch"]\n',
+                    encoding="utf-8",
+                )
+                (root / "patches" / "zh").mkdir(parents=True)
+                (root / "patches" / "zh" / "ui.txt").write_text("hi\n", encoding="utf-8")
+                dist = root / "dist"
+                dist.mkdir()
+                make_gzl(dist / "s5.gzl", app_id="io.gizlet.s5", version="0.1.0")
+                pack_out = io.StringIO()
+                with contextlib.redirect_stdout(pack_out), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(MOD.main(["--project", str(root), "pack-assets", "--json"]), 0)
+                dlc_packed = json.loads(pack_out.getvalue())[0]
+
+                self.mode = "mixed"
+                # Drop a stray .gzla for the download=false slot to prove upload warns & ignores it.
+                with zipfile.ZipFile(dist / "io.gizlet.s5-assets-gamedata.gzla", "w") as stray:
+                    stray.writestr("asset.json", json.dumps({"schema": 1, "id": "io.gizlet.s5", "name": "gamedata", "mount": ""}))
+                up_out, up_err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(up_out), contextlib.redirect_stderr(up_err):
+                    self.assertEqual(MOD.main(["--project", str(root), "upload"]), 0)
+                self.assertIn("schema 5 + 2 asset(s)", up_out.getvalue())
+                self.assertIn("gamedata", up_err.getvalue())
+                self.assertIn("download = false", up_err.getvalue())
+                # Only download=true slot sent in POST /builds assets[]
+                self.assertEqual(
+                    self.open_bodies[-1]["assets"],
+                    [{"name": "zh-patch", "size": dlc_packed["size"], "sha256": dlc_packed["sha256"]}],
+                )
+                pkg = self.registered_packages[0]
+                assembled = b"".join(
+                    data for (sha, _), data in sorted(self.blob_parts.items(), key=lambda kv: kv[0][1]) if sha == pkg["sha256"]
+                )
+                with zipfile.ZipFile(io.BytesIO(assembled)) as z:
+                    m = json.loads(z.read("manifest.json"))
+                    self.assertEqual(m["schema"], 5)
+                    self.assertEqual(len(m["assets"]), 2)
+                    self.assertFalse(m["assets"][0]["download"])
+                    self.assertNotIn("size", m["assets"][0])
+                    self.assertNotIn("sha256", m["assets"][0])
+                    self.assertTrue(m["assets"][1]["download"])
+                    self.assertFalse(m["assets"][1]["required"])
+                    self.assertEqual(m["assets"][1]["sha256"], dlc_packed["sha256"])
+
+            # 2) Local-only ROM shell: zero downloadable slots -> omits body.assets[], patches schema 5!
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "gizlet.toml").write_text(
+                    'id = "io.gizlet.s5"\nname = "S5"\nversion = "0.1.0"\n'
+                    'hosted = "gizlet.io/alice/s5"\n\n'
+                    '[[assets]]\nname = "rom"\nmount = "rom/game.gba"\nkind = "file"\ndownload = false\nrequired = true\n'
+                    '[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ offset = 160, equals = "DEMO" }]\n\n'
+                    '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nrunner = "github.com/gizlet/runtime-rag"\nentry = "rom/game.gba"\nassets = ["rom"]\n',
+                    encoding="utf-8",
+                )
+                dist = root / "dist"
+                dist.mkdir()
+                make_gzl(dist / "s5-rom.gzl", app_id="io.gizlet.s5", version="0.1.0")
+                self.mode = "local_only"
+                self.blob_parts.clear()
+                up_out2 = io.StringIO()
+                with contextlib.redirect_stdout(up_out2):
+                    self.assertEqual(MOD.main(["--project", str(root), "upload"]), 0)
+                self.assertNotIn("assets", self.open_bodies[-1])
+                self.assertIn("schema 5 + 1 asset(s)", up_out2.getvalue())
+                pkg2 = self.registered_packages[0]
+                assembled2 = b"".join(
+                    data for (sha, _), data in sorted(self.blob_parts.items(), key=lambda kv: kv[0][1]) if sha == pkg2["sha256"]
+                )
+                with zipfile.ZipFile(io.BytesIO(assembled2)) as z:
+                    m2 = json.loads(z.read("manifest.json"))
+                    self.assertEqual(m2["schema"], 5)
+                    self.assertEqual(m2["assets"][0]["kind"], "file")
+                    self.assertFalse(m2["assets"][0]["download"])
+                    self.assertNotIn("size", m2["assets"][0])
+                    self.assertNotIn("sha256", m2["assets"][0])
+        finally:
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """Check a Gizlet project against the gizlet-dev conventions.
 
-Usage: check-project.py [PROJECT_DIR]
+Usage:
+  check-project.py [PROJECT_DIR]
+  check-project.py --test-detect SCAN_PATH [--slot NAME ...] [--max-depth N] [--json] [PROJECT_DIR]
 
 Prints one line per finding with the guide that defines the rule, relative to
 the gizlet-dev skill directory, then a summary. Exits 1 when it finds an error.
+With --test-detect, tests the project's [[assets.detect]] rules locally against
+a directory, single file, or .zip archive (including transparent single-ROM .zip
+inspection) and exits 0 when every tested slot matches at least once.
 """
 
+import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -23,6 +30,19 @@ if sys.version_info < (3, 11):
     sys.exit("check-project.py needs Python 3.11 or newer for tomllib.")
 
 import tomllib
+
+
+def _load_asset_detect():
+    helper_path = Path(__file__).resolve().parent / "asset_detect.py"
+    spec = importlib.util.spec_from_file_location("gizlet_asset_detect", helper_path)
+    if spec is None or spec.loader is None:
+        sys.exit(f"check-project.py could not load {helper_path}.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+asset_detect = _load_asset_detect()
 
 SETUP = "references/project-setup.md"
 DEVELOPMENT = "references/development.md"
@@ -59,7 +79,10 @@ CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})  (.+?)\r?$")
 KINDS = ("app", "service", "runtime")
 GAME_PLATFORMS = ("native", "portmaster", "nes", "snes", "gb", "gba", "pce", "wswan", "psp", "dc", "naomi", "atomiswave")
 CAPABILITIES = ("CAP_NET_ADMIN", "CAP_NET_BIND_SERVICE", "CAP_NET_RAW")
-ASSET_FIELDS = {"name", "mount"}
+ASSET_FIELDS = set(asset_detect.ASSET_FIELDS)
+SCHEMA5_MANIFEST_ASSET_FIELDS = frozenset(
+    {"name", "mount", "kind", "download", "required", "title", "titles", "detect", "size", "sha256"}
+)
 PACKAGE_FIELDS = {
     "target",
     "tier",
@@ -514,41 +537,11 @@ def check_files(root):
 
 
 def check_declared_assets(spec, kind):
-    """Validate top-level `[[assets]]` in `gizlet.toml` and return `{name: {name, mount, file}}`."""
-    declared = {}
-    if "assets" not in spec:
-        return declared
-    if kind == "runtime":
-        report("error", "assets", "assets are only for apps and services; a runtime cannot declare [[assets]].", RUNTIMES)
-        return declared
-    raw_assets = spec["assets"]
-    if not isinstance(raw_assets, list) or len(raw_assets) > MAX_ASSETS:
-        report("error", "assets", f"[[assets]] must be a list of at most {MAX_ASSETS} asset packs.", SPLIT_ASSETS)
-        return declared
-    app_id = spec.get("id")
-    for index, entry in enumerate(raw_assets):
-        where = f"assets[{index}]"
-        if not isinstance(entry, dict):
-            report("error", "assets", f"{where} must be a table.", SPLIT_ASSETS)
-            continue
-        unknown = sorted(set(entry) - ASSET_FIELDS)
-        if unknown:
-            report("error", "assets", f"{where} has unknown field(s): {', '.join(unknown)}.", SPLIT_ASSETS)
-        name = entry.get("name")
-        if not (isinstance(name, str) and ASSET_PACK_NAME.fullmatch(name)):
-            report("error", "assets", f"{where}.name must match ^[a-z0-9][a-z0-9._-]{{0,31}}$.", SPLIT_ASSETS)
-            continue
-        if name in declared:
-            report("error", "assets", f'{where}.name "{name}" is listed twice.', SPLIT_ASSETS)
-            continue
-        mount = entry.get("mount", "")
-        if "mount" in entry and not is_asset_mount(mount):
-            report("error", "assets", f"{where}.mount {json.dumps(mount)} must be empty or a canonical relative POSIX path outside .gizlet/.", SPLIT_ASSETS)
-            mount = ""
-        file_name = f"{app_id}-assets-{name}.gzla" if isinstance(app_id, str) else ""
-        if file_name and (not ASSET_FILE_NAME.fullmatch(file_name) or ".." in file_name):
-            report("error", "assets", f"{where}: asset pack filename {file_name} is invalid or too long.", SPLIT_ASSETS)
-        declared[name] = {"name": name, "mount": mount, "file": file_name}
+    """Validate top-level `[[assets]]` in `gizlet.toml` (Schema 4 & Schema 5)."""
+    declared, errors = asset_detect.validate_declared_assets(spec, kind)
+    guide = RUNTIMES if kind == "runtime" else SPLIT_ASSETS
+    for message in errors:
+        report("error", "assets", message, guide)
     return declared
 
 
@@ -660,6 +653,7 @@ def check_packages(packages, kind, declared_assets=None):
                 report("error", "assets", f"{where}.assets must be a list of at most {MAX_ASSETS} asset pack names.", SPLIT_ASSETS)
             else:
                 seen_refs = set()
+                ordered_refs = []
                 for ref_index, ref_name in enumerate(pkg_assets):
                     if not isinstance(ref_name, str) or not ref_name:
                         report("error", "assets", f"{where}.assets[{ref_index}] must be an asset pack name.", SPLIT_ASSETS)
@@ -669,7 +663,24 @@ def check_packages(packages, kind, declared_assets=None):
                         report("error", "assets", f'{where}.assets lists "{ref_name}" twice.', SPLIT_ASSETS)
                     else:
                         seen_refs.add(ref_name)
+                        ordered_refs.append(ref_name)
                         referenced_assets.add(ref_name)
+                local_mountable = [
+                    declared_assets[n]
+                    for n in ordered_refs
+                    if asset_detect.is_local_mountable_asset(declared_assets[n])
+                ]
+                for a_idx in range(len(local_mountable)):
+                    for b_idx in range(a_idx + 1, len(local_mountable)):
+                        a_slot = local_mountable[a_idx]
+                        b_slot = local_mountable[b_idx]
+                        if asset_detect.mounts_overlap(a_slot["mount"], b_slot["mount"]):
+                            report(
+                                "error",
+                                "assets",
+                                f"{where}.assets: locally mountable slots {json.dumps(a_slot['name'])} (mount {json.dumps(a_slot['mount'])}) and {json.dumps(b_slot['name'])} (mount {json.dumps(b_slot['mount'])}) have overlapping mount paths.",
+                                SPLIT_ASSETS,
+                            )
         pair = (str(target), str(tier))
         if pair in seen:
             report("error", "packages", f"{where} repeats {pair[0]} {pair[1]}.", SPEC)
@@ -863,6 +874,8 @@ def check_dist_asset_packs(root, spec, declared_assets):
                     if declared_assets:
                         if asset_name not in declared_assets:
                             fail(f"asset.json names {json.dumps(asset_name)}, which is not declared in [[assets]]")
+                        elif declared_assets[asset_name].get("download", True) is False:
+                            fail(f"asset.json names {json.dumps(asset_name)}, which has download = false and must not be packed or uploaded as a .gzla")
                         else:
                             expected_mount = declared_assets[asset_name]["mount"]
                             expected_file = declared_assets[asset_name]["file"]
@@ -1035,7 +1048,12 @@ def check_background(root, spec, declared_assets=None):
             continue
         raw_pkg_assets = pkg_spec.get("assets")
         pkg_asset_names = [a for a in raw_pkg_assets if isinstance(a, str) and a in declared_assets] if isinstance(raw_pkg_assets, list) else []
-        needs_schema4 = bool(pkg_asset_names)
+        pkg_decl_assets = [declared_assets[n] for n in pkg_asset_names]
+        expected_assets_schema = (
+            (5 if any(asset_detect.asset_uses_schema5(a) for a in pkg_decl_assets) else 4)
+            if pkg_decl_assets
+            else None
+        )
         needs_schema3 = (
             kind == "runtime"
             or "platform" in spec
@@ -1043,54 +1061,128 @@ def check_background(root, spec, declared_assets=None):
         )
         schema = manifest.get("schema", 1)
         schema_is_int = isinstance(schema, int) and not isinstance(schema, bool)
-        if needs_schema4:
-            if not schema_is_int or schema != 4:
-                report("error", "schema", f"{shown} has schema {json.dumps(schema)} in manifest.json, but packages with [[assets]] must use schema 4.", SPLIT_ASSETS)
+        if expected_assets_schema in (4, 5):
+            if not schema_is_int or schema != expected_assets_schema:
+                report(
+                    "error",
+                    "schema",
+                    f"{shown} has schema {json.dumps(schema)} in manifest.json, but packages with [[assets]] must use schema {expected_assets_schema}.",
+                    SPLIT_ASSETS,
+                )
             if manifest.get("kind") != kind:
                 report("error", "schema", f"{shown} has kind {json.dumps(manifest.get('kind'))} in manifest.json, but gizlet.toml says {json.dumps(kind)}.", SPLIT_ASSETS)
             manifest_assets = manifest.get("assets")
             if not isinstance(manifest_assets, list):
-                report("error", "assets", f"{shown} manifest.json schema 4 must list assets matching gizlet.toml.", SPLIT_ASSETS)
+                report("error", "assets", f"{shown} manifest.json schema {expected_assets_schema} must list assets matching gizlet.toml.", SPLIT_ASSETS)
             elif len(manifest_assets) != len(pkg_asset_names):
                 report("error", "assets", f"{shown} manifest.json lists {len(manifest_assets)} asset(s), but gizlet.toml says {len(pkg_asset_names)}.", SPLIT_ASSETS)
             else:
+                allowed_asset_keys = SCHEMA5_MANIFEST_ASSET_FIELDS if expected_assets_schema == 5 else {"name", "mount", "size", "sha256"}
                 for idx, exp_name in enumerate(pkg_asset_names):
                     got = manifest_assets[idx]
                     exp_decl = declared_assets[exp_name]
                     if not isinstance(got, dict):
                         report("error", "assets", f"{shown} manifest.json assets[{idx}] must be an object.", SPLIT_ASSETS)
                         continue
-                    extra = sorted(set(got) - {"name", "mount", "size", "sha256"})
+                    extra = sorted(set(got) - allowed_asset_keys)
                     if extra:
                         report("error", "assets", f"{shown} manifest.json assets[{idx}] has unexpected field(s): {', '.join(extra)}.", SPLIT_ASSETS)
                     got_mount = got.get("mount", "")
-                    got_size = got.get("size")
-                    got_sha = got.get("sha256")
-                    if got.get("name") != exp_name or got_mount != exp_decl["mount"]:
-                        report(
-                            "error",
-                            "assets",
-                            f"{shown} manifest.json assets[{idx}] ({json.dumps({'name': got.get('name'), 'mount': got_mount})}) does not match gizlet.toml ({json.dumps({'name': exp_name, 'mount': exp_decl['mount']})}).",
-                            SPLIT_ASSETS,
-                        )
-                    if isinstance(got_size, bool) or not isinstance(got_size, int) or got_size < 1:
-                        report("error", "assets", f"{shown} manifest.json assets[{idx}].size must be a positive integer.", SPLIT_ASSETS)
-                    if not (isinstance(got_sha, str) and SHA256_RE.fullmatch(got_sha)):
-                        report("error", "assets", f"{shown} manifest.json assets[{idx}].sha256 must be 64 lowercase hex digits.", SPLIT_ASSETS)
-                    pack = checked_packs.get(exp_name)
-                    if pack is None:
-                        report("error", "assets", f'{shown} references asset pack "{exp_name}", but dist/{exp_decl["file"]} is missing; build it with pack-assets.', SPLIT_ASSETS)
-                    else:
-                        if got_size != pack["size"] or got_sha != pack["sha256"]:
+                    if expected_assets_schema == 4:
+                        got_size = got.get("size")
+                        got_sha = got.get("sha256")
+                        if got.get("name") != exp_name or got_mount != exp_decl["mount"]:
+                            report(
+                                "error",
+                                "assets",
+                                f"{shown} manifest.json assets[{idx}] ({json.dumps({'name': got.get('name'), 'mount': got_mount})}) does not match gizlet.toml ({json.dumps({'name': exp_name, 'mount': exp_decl['mount']})}).",
+                                SPLIT_ASSETS,
+                            )
+                        if isinstance(got_size, bool) or not isinstance(got_size, int) or got_size < 1:
+                            report("error", "assets", f"{shown} manifest.json assets[{idx}].size must be a positive integer.", SPLIT_ASSETS)
+                        if not (isinstance(got_sha, str) and SHA256_RE.fullmatch(got_sha)):
+                            report("error", "assets", f"{shown} manifest.json assets[{idx}].sha256 must be 64 lowercase hex digits.", SPLIT_ASSETS)
+                        pack = checked_packs.get(exp_name)
+                        if pack is None:
+                            report("error", "assets", f'{shown} references asset pack "{exp_name}", but dist/{exp_decl["file"]} is missing; build it with pack-assets.', SPLIT_ASSETS)
+                        elif got_size != pack["size"] or got_sha != pack["sha256"]:
                             report(
                                 "error",
                                 "assets",
                                 f'{shown} manifest.json assets[{idx}] ("{exp_name}") size/sha256 does not match {pack["shown"]}.',
                                 SPLIT_ASSETS,
                             )
+                    else:
+                        exp_kind = exp_decl.get("kind", "dir")
+                        exp_download = exp_decl.get("download", True)
+                        exp_required = exp_decl.get("required", True)
+                        exp_title = exp_decl.get("title")
+                        exp_titles = exp_decl.get("titles") or {}
+                        exp_detect = exp_decl.get("detect") or []
+
+                        got_kind = got.get("kind", "dir")
+                        got_download = got.get("download", True)
+                        got_required = got.get("required", True)
+                        got_title = got.get("title")
+                        got_titles = got.get("titles", {})
+                        got_detect = got.get("detect")
+
+                        if not exp_download and ("size" in got or "sha256" in got):
+                            report(
+                                "error",
+                                "assets",
+                                f'{shown} manifest.json assets[{idx}] ("{exp_name}") has download = false and must not include size or sha256.',
+                                SPLIT_ASSETS,
+                            )
+                        if got_kind == "file" and got_download is True:
+                            report(
+                                "error",
+                                "assets",
+                                f'{shown} manifest.json assets[{idx}] ("{exp_name}") has kind = "file", which requires download = false.',
+                                SPLIT_ASSETS,
+                            )
+
+                        titles_match = isinstance(got_titles, dict) and asset_detect.canonical_json(got_titles) == asset_detect.canonical_json(exp_titles)
+                        detect_match = asset_detect.canonical_json(asset_detect.normalize_detect_rules(got_detect)) == asset_detect.canonical_json(asset_detect.normalize_detect_rules(exp_detect))
+                        if (
+                            got.get("name") != exp_name
+                            or got_mount != exp_decl["mount"]
+                            or got_kind != exp_kind
+                            or not isinstance(got_download, bool)
+                            or got_download != exp_download
+                            or not isinstance(got_required, bool)
+                            or got_required != exp_required
+                            or got_title != exp_title
+                            or not titles_match
+                            or not detect_match
+                        ):
+                            report(
+                                "error",
+                                "assets",
+                                f'{shown} manifest.json assets[{idx}] ({json.dumps(got.get("name"))}) does not match gizlet.toml slot "{exp_name}".',
+                                SPLIT_ASSETS,
+                            )
+
+                        if exp_download:
+                            got_size = got.get("size")
+                            got_sha = got.get("sha256")
+                            if isinstance(got_size, bool) or not isinstance(got_size, int) or got_size < 1:
+                                report("error", "assets", f"{shown} manifest.json assets[{idx}].size must be a positive integer.", SPLIT_ASSETS)
+                            if not (isinstance(got_sha, str) and SHA256_RE.fullmatch(got_sha)):
+                                report("error", "assets", f"{shown} manifest.json assets[{idx}].sha256 must be 64 lowercase hex digits.", SPLIT_ASSETS)
+                            pack = checked_packs.get(exp_name)
+                            if pack is None:
+                                report("error", "assets", f'{shown} references asset pack "{exp_name}", but dist/{exp_decl["file"]} is missing; build it with pack-assets.', SPLIT_ASSETS)
+                            elif got_size != pack["size"] or got_sha != pack["sha256"]:
+                                report(
+                                    "error",
+                                    "assets",
+                                    f'{shown} manifest.json assets[{idx}] ("{exp_name}") size/sha256 does not match {pack["shown"]}.',
+                                    SPLIT_ASSETS,
+                                )
         else:
-            if schema_is_int and schema == 4:
-                report("error", "schema", f"{shown} has schema 4 in manifest.json, which requires non-empty assets declared in gizlet.toml.", SPLIT_ASSETS)
+            if schema_is_int and schema in (4, 5):
+                report("error", "schema", f"{shown} has schema {schema} in manifest.json, which requires non-empty assets declared in gizlet.toml.", SPLIT_ASSETS)
             if "assets" in manifest and not (isinstance(manifest["assets"], list) and len(manifest["assets"]) == 0):
                 report("error", "assets", f"{shown} lists assets in manifest.json, but gizlet.toml declares none for this package.", SPLIT_ASSETS)
             if needs_schema3:
@@ -1121,21 +1213,32 @@ def check_background(root, spec, declared_assets=None):
                 names = {info.filename for info in infolist}
                 gzl_unpacked = sum(info.file_size for info in infolist)
                 gzl_compressed = path.stat().st_size
-                pkg_packs = [checked_packs[n] for n in pkg_asset_names if n in checked_packs]
+                pkg_packs = [
+                    checked_packs[n]
+                    for n in pkg_asset_names
+                    if n in checked_packs and declared_assets[n].get("download", True) is not False
+                ]
+                local_only_assets = [a for a in pkg_decl_assets if a.get("download", True) is False]
                 asset_regular_paths = set()
-                if pkg_packs:
-                    total_entries = len(infolist) + sum(p["entries"] for p in pkg_packs)
-                    if total_entries > MAX_ENTRIES:
-                        report("error", "assets", f"{shown} together with its asset packs has more than {MAX_ENTRIES} files.", SPLIT_ASSETS)
-                    total_unpacked = gzl_unpacked + sum(p["unpacked"] for p in pkg_packs)
-                    if total_unpacked > MAX_UNPACKED:
-                        report("error", "assets", f"{shown} together with its asset packs unpacks to more than 4 GiB.", SPLIT_ASSETS)
-                    if pair[0] == WEB_TARGET:
-                        total_compressed = gzl_compressed + sum(p["size"] for p in pkg_packs)
-                        if total_compressed > MAX_WEB_PACKAGE:
-                            report("error", "assets", f"{shown} together with its asset packs is larger than 512 MiB, the limit for a web package.", SPLIT_ASSETS)
-                        if total_unpacked > MAX_WEB_PACKAGE:
-                            report("error", "assets", f"{shown} together with its asset packs unpacks to more than 512 MiB, the limit for a web package.", SPLIT_ASSETS)
+                if pkg_packs or local_only_assets:
+                    if pkg_packs:
+                        total_entries = len(infolist) + sum(p["entries"] for p in pkg_packs)
+                        if total_entries > MAX_ENTRIES:
+                            report("error", "assets", f"{shown} together with its asset packs has more than {MAX_ENTRIES} files.", SPLIT_ASSETS)
+                        total_unpacked = gzl_unpacked + sum(p["unpacked"] for p in pkg_packs)
+                        if total_unpacked > MAX_UNPACKED:
+                            report("error", "assets", f"{shown} together with its asset packs unpacks to more than 4 GiB.", SPLIT_ASSETS)
+                        if pair[0] == WEB_TARGET:
+                            total_compressed = gzl_compressed + sum(p["size"] for p in pkg_packs)
+                            if total_compressed > MAX_WEB_PACKAGE:
+                                report("error", "assets", f"{shown} together with its asset packs is larger than 512 MiB, the limit for a web package.", SPLIT_ASSETS)
+                            if total_unpacked > MAX_WEB_PACKAGE:
+                                report("error", "assets", f"{shown} together with its asset packs unpacks to more than 512 MiB, the limit for a web package.", SPLIT_ASSETS)
+                    elif pair[0] == WEB_TARGET:
+                        if gzl_compressed > MAX_WEB_PACKAGE:
+                            report("error", "packages", f"{shown} is larger than 512 MiB, the limit for a web package.", WEB)
+                        if gzl_unpacked > MAX_WEB_PACKAGE:
+                            report("error", "packages", f"{shown} unpacks to more than 512 MiB, the limit for a web package.", WEB)
 
                     occupied = {}
                     occupied_ancestors = set()
@@ -1160,6 +1263,39 @@ def check_background(root, spec, declared_assets=None):
                             if not hit or not is_dir:
                                 occupied[land] = (mounted_path, is_dir, pack["shown"])
                             add_ancestors(land, occupied_ancestors)
+                    for local_slot in local_only_assets:
+                        lmount = local_slot["mount"]
+                        if not lmount:
+                            continue
+                        land = landing_name(lmount)
+                        hit = occupied.get(land)
+                        if hit:
+                            report(
+                                "error",
+                                "assets",
+                                f'{shown} local asset slot "{local_slot["name"]}" mount {json.dumps(lmount)} collides with {json.dumps(hit[0][:120])} from {hit[2]}.',
+                                SPLIT_ASSETS,
+                            )
+                            continue
+                        anc_hit = ancestor_file_collision(land, occupied)
+                        if anc_hit:
+                            report(
+                                "error",
+                                "assets",
+                                f'{shown} local asset slot "{local_slot["name"]}" mount {json.dumps(lmount)} collides with file {json.dumps(anc_hit[0][:120])} from {anc_hit[2]}.',
+                                SPLIT_ASSETS,
+                            )
+                            continue
+                        if land in occupied_ancestors:
+                            report(
+                                "error",
+                                "assets",
+                                f'{shown} local asset slot "{local_slot["name"]}" mount {json.dumps(lmount)} collides with entries under the same path.',
+                                SPLIT_ASSETS,
+                            )
+                            continue
+                        occupied[land] = (lmount, local_slot.get("kind", "dir") == "dir", f"local asset {local_slot['name']}")
+                        add_ancestors(land, occupied_ancestors)
                 elif pair[0] == WEB_TARGET:
                     if gzl_compressed > MAX_WEB_PACKAGE:
                         report("error", "packages", f"{shown} is larger than 512 MiB, the limit for a web package.", WEB)
@@ -1178,9 +1314,14 @@ def check_background(root, spec, declared_assets=None):
                                 report("error", sqfs_field, f"{shown} {sqfs_field} {json.dumps(sqfs_path)} is not a SquashFS image (missing hsqs magic).", RUNTIMES)
                 if kind == "app" and pkg_spec.get("runner") and not pkg_spec.get("payload"):
                     entry_path = pkg_spec.get("entry")
-                    if canonical(entry_path) and entry_path not in names and entry_path not in asset_regular_paths:
+                    if (
+                        canonical(entry_path)
+                        and entry_path not in names
+                        and entry_path not in asset_regular_paths
+                        and not asset_detect.entry_in_local_asset(entry_path, pkg_decl_assets)
+                    ):
                         report("error", "entry", f"{shown} is missing entry file {json.dumps(entry_path)}.", RUNTIMES)
-                elif needs_schema4:
+                elif expected_assets_schema in (4, 5):
                     entry_path = pkg_spec.get("entry")
                     if canonical(entry_path) and entry_path not in names:
                         report("error", "entry", f"{shown} is missing entry file {json.dumps(entry_path)} (native executables and web HTML entry files must live in the .gzl, not in a .gzla).", SPLIT_ASSETS)
@@ -1363,13 +1504,79 @@ def check_assets(root):
         report("warn", "assets", "assets/ has no ASSETS.md recording each third-party asset's source and license.", ASSETS)
 
 
-def main():
+def run_test_detect(root, scan_path, *, slot_names=None, max_depth=asset_detect.MAX_SCAN_DEPTH, as_json=False):
+    toml_path = root / "gizlet.toml"
+    if not toml_path.is_file():
+        print(f"error: gizlet.toml is missing from {root}.", file=sys.stderr)
+        return 1
+    try:
+        spec = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        print(f"error: gizlet.toml does not parse: {error}.", file=sys.stderr)
+        return 1
+    kind = spec.get("kind", "app")
+    declared, errors = asset_detect.validate_declared_assets(spec, kind)
+    if errors:
+        for msg in errors:
+            print(f"error: {msg}", file=sys.stderr)
+        return 1
+    if slot_names:
+        selected = []
+        for sname in slot_names:
+            if sname not in declared:
+                print(f"error: asset slot {sname!r} is not declared in [[assets]] in {toml_path}.", file=sys.stderr)
+                return 1
+            if not declared[sname].get("detect"):
+                print(f"error: asset slot {sname!r} has no [[assets.detect]] rules.", file=sys.stderr)
+                return 1
+            if declared[sname] not in selected:
+                selected.append(declared[sname])
+    else:
+        selected = [slot for slot in declared.values() if slot.get("detect")]
+    if not selected:
+        print(f"error: {toml_path} declares no [[assets.detect]] rules to test.", file=sys.stderr)
+        return 1
+    try:
+        result = asset_detect.scan_detect_rules(selected, Path(scan_path), max_depth=max_depth)
+    except (FileNotFoundError, ValueError, OSError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print(asset_detect.format_detect_report(result))
+    return 0 if all(slot["matches"] for slot in result["slots"]) else 1
+
+
+def build_arg_parser():
+    p = argparse.ArgumentParser(
+        prog="check-project.py",
+        description="Check a Gizlet project against gizlet-dev conventions, or test [[assets.detect]] rules locally.",
+    )
+    p.add_argument("project_dir", nargs="?", default=".", help="project directory containing gizlet.toml (default: .)")
+    p.add_argument("--test-detect", metavar="SCAN_PATH", help="test [[assets.detect]] rules against a local directory, file, or .zip archive")
+    p.add_argument("--slot", action="append", metavar="NAME", help="limit --test-detect to the named [[assets]] slot (repeatable)")
+    p.add_argument("--max-depth", type=int, default=asset_detect.MAX_SCAN_DEPTH, metavar="N", help=f"maximum directory scan depth for --test-detect (default: {asset_detect.MAX_SCAN_DEPTH})")
+    p.add_argument("--json", action="store_true", help="print --test-detect results as JSON")
+    return p
+
+
+def main(argv=None):
     findings.clear()
-    if len(sys.argv) > 2:
-        sys.exit("usage: check-project.py [PROJECT_DIR]")
-    root = Path(sys.argv[1] if len(sys.argv) == 2 else ".").resolve()
+    args = build_arg_parser().parse_args(argv)
+    root = Path(args.project_dir).resolve()
     if not root.is_dir():
         sys.exit(f"{root} is not a directory.")
+    if args.test_detect is not None:
+        if args.max_depth < 0:
+            sys.exit("--max-depth must be non-negative.")
+        return run_test_detect(
+            root,
+            args.test_detect,
+            slot_names=args.slot,
+            max_depth=args.max_depth,
+            as_json=args.json,
+        )
     toplevel = git(root, "rev-parse", "--show-toplevel")
     if toplevel.returncode:
         report("error", "git", "The project is not in a Git repository.", SETUP)

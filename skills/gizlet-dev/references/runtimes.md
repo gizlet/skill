@@ -1,8 +1,8 @@
 # Shared runtimes and Schema 3 packages
 
-Gizlet OS separates reusable engines, emulators, language runtimes, and compatibility layers from the base OS image (`Runtime 1`) as standalone `kind = "runtime"` packages distributed through the Gizlet Store. Apps declare the runner and engine runtimes they need in `gizlet.toml` and `manifest.json` under **Schema 3** (or **Schema 4** when the app also splits its own cross-platform assets into `[[assets]]` / `.gzla` packs; see [shared asset packs](desktop-packages.md#shared-asset-packs)); the Store resolves their dependency closure automatically, handhelds and desktop Launchers install each shared runtime once under `/data/device/packages/runtimes/<id>/` across all profiles, and uninstalling the last dependent app garbage-collects unreferenced runtimes automatically.
+Gizlet OS separates reusable engines, emulators, language runtimes, and compatibility layers from the base OS image (`Runtime 1`) as standalone `kind = "runtime"` packages distributed through the Gizlet Store. Apps declare the runner and engine runtimes they need in `gizlet.toml` and `manifest.json` under **Schema 3** (or **Schema 4/5** when the app also declares `[[assets]]` — hosted shared `.gzla` packs, optional DLCs, or local unhosted `download = false` game data / ROM slots; see [asset slots](desktop-packages.md#shared-asset-packs)); the Store resolves their dependency closure automatically, handhelds and desktop Launchers install each shared runtime once under `/data/device/packages/runtimes/<id>/` across all profiles, and uninstalling the last dependent app garbage-collects unreferenced runtimes automatically.
 
-Use `kind = "runtime"` for engines, interpreters, and compatibility layers shared **across different apps**. Use `[[assets]]` + `.gzla` ([shared asset packs](desktop-packages.md#shared-asset-packs)) for **one app or service's own** art, audio, levels, or models shared across its own targets or tiers; a `kind = "runtime"` package itself cannot declare `[[assets]]`.
+Use `kind = "runtime"` for engines, interpreters, and compatibility layers shared **across different apps**. Use `[[assets]]` ([asset slots](desktop-packages.md#shared-asset-packs)) for **one app or service's own** art, audio, levels, optional DLCs, or user-supplied local game data / ROMs (`download = false` + `[[assets.detect]]`); a `kind = "runtime"` package itself cannot declare `[[assets]]`.
 
 Check the [package specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md) alongside this guide.
 
@@ -216,14 +216,14 @@ entry = "rom/game.cdi"
 
 ### Schema 3 app rules
 
-- **`manifest.json` must emit `"schema": 3` and `"kind": "app"`** whenever `platform`, `runner`, `runtimes`, `args`, or `payload` is declared (or `"schema": 4` when the package also declares `assets = [...]`; see [shared asset packs](desktop-packages.md#shared-asset-packs)), and must copy those fields verbatim from `gizlet.toml`.
+- **`manifest.json` must emit `"schema": 3` and `"kind": "app"`** whenever `platform`, `runner`, `runtimes`, `args`, or `payload` is declared (or `"schema": 4` / `"schema": 5` when the package also declares `assets = [...]`; see [asset slots](desktop-packages.md#shared-asset-packs)), and must copy those fields verbatim from `gizlet.toml`.
 - **`entry` is always required and non-empty** on `app` packages (canonical relative POSIX path, no leading `/`, no `.` or `..` segments):
   - For `runtime-bunjs`, point to the JavaScript/TypeScript entry file (e.g. `entry = "index.js"` or `"src/main.ts"`).
   - For `runtime-pm`, point to the launch script (e.g. `entry = "port.sh"`).
   - For `runtime-retroarch`, point to the ROM file (e.g. `entry = "rom/game.nes"`).
   - For `runtime-ppsspp`, point to the PSP executable or disc image (e.g. `entry = "rom/game.elf"` or `"rom/game.iso"`).
   - For `runtime-flycast`, point to the Dreamcast / NAOMI / Atomiswave image or executable (e.g. `entry = "rom/game.cdi"`, `"rom/game.chd"`, `"rom/game.elf"`, or `"rom/game.zip"`).
-  - When `runner` is set, the Store skips ELF executable checks on `entry`. If `payload` is omitted, `entry` must exist as a regular file in the outer `.gzl` zip (or inside one of the package's mounted `.gzla` asset packs at `<mount>/<relpath>` under Schema 4). If `payload` is set, `entry` lives inside the mounted SquashFS `payload` image and need not exist in the outer zip.
+  - When `runner` is set, the Store skips ELF executable checks on `entry`. If `payload` is omitted, `entry` must exist as a regular file in the outer `.gzl` zip, inside one of the package's mounted `.gzla` asset packs at `<mount>/<relpath>` (Schema 4/5), or at/under a `download = false` local asset slot's `mount` (Schema 5 shell packages such as single-file ROM shells or PortMaster shells). If `payload` is set, `entry` lives inside the mounted SquashFS `payload` image and need not exist in the outer zip.
 - **`runner`** (apps only): canonical lowercase Gizlet source key (`github.com/<owner>/<repo>` or `gizlet.io/<owner>/<slug>`) referencing a ready `kind = "runtime"` package that declares an `entry`. Automatically included in the package's runtime dependency closure. (On-device `gizlet run` also resolves package IDs such as `io.gizlet.runtime-pm` for local sideloaded packages, while Store publishing requires lowercase source keys.)
 - **`runtimes`** (apps and runtimes): optional list of up to 16 unique lowercase source keys referencing additional `kind = "runtime"` packages. Transitive dependencies are resolved topologically without cycles.
 - **`args`** (apps with `runner` only): optional list of up to 32 strings (at most 1024 characters each) forwarded to the runner after `--`.
@@ -233,7 +233,7 @@ entry = "rom/game.cdi"
 
 ### Copyright and DMCA compliance
 
-Never commit, upload, or distribute copyrighted commercial ROMs, console BIOS files, or unlicensed game assets in a Gizlet Store repository or hosted gizlet. Only publish original games, homebrew, or ports whose binaries and assets you are legally permitted to redistribute, with license notices recorded in `ASSETS.md` / `NOTICE.md`.
+Never commit, upload, or distribute copyrighted commercial ROMs, console BIOS files, or unlicensed game assets in a Gizlet Store repository or hosted gizlet. Only publish original games, homebrew, ports whose binaries and assets you are legally permitted to redistribute, or Schema 5 shell packages (`download = false` local asset slots with `[[assets.detect]]`, zero copyrighted files uploaded; see [asset slots](desktop-packages.md#shared-asset-packs)), with license notices recorded in `ASSETS.md` / `NOTICE.md`.
 
 Gizlet publishes its DMCA notice-and-takedown policy at `https://gizlet.io/dmca` (`dmca@gizlet.io`). Infringing releases are taken down (`unpublished` or `blocked`), and accounts or GitHub owners with 3 active DMCA takedowns are suspended under the repeat-infringer policy.
 

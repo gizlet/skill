@@ -6,8 +6,9 @@ Usage: gizlet-publish.py [--project DIR] [--repo KEY] COMMAND [ARGS]
 Commands:
   login                         Authorize this computer in the browser and store a publish-only token.
   create SLUG                   Create gizlet.io/<your handle>/SLUG from gizlet.toml and write `hosted` into it.
-  pack-assets [--out-dir DIR]   Build deterministic shared .gzla asset packs from [[assets]] in gizlet.toml.
-  upload [--dist DIR]           Patch versions (and Schema 4 assets) into .gzl packages locally (zero-copy), upload a dev build, and wait for checks.
+  pack-assets [--out-dir DIR]   Build deterministic shared .gzla asset packs for download = true [[assets]] slots (skipping local-only download = false slots).
+  test-detect SCAN_PATH         Test [[assets.detect]] rules in gizlet.toml locally against a directory, file, or .zip archive (no sign-in required).
+  upload [--dist DIR]           Patch versions (and Schema 4/5 assets) into .gzl packages locally (zero-copy), upload a dev build, and wait for checks.
   stable [--tag TAG | --build N] Point the stable channel at any ready build (instant switch or rollback).
   status                        Show the gizlet's stable pointer, dev release and builds, or list your hosted gizlets.
   logout                        Forget the stored token.
@@ -29,6 +30,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import http.client
+import importlib.util
 import json
 import math
 import os
@@ -52,6 +54,19 @@ if sys.version_info < (3, 11):
     sys.exit("gizlet-publish.py needs Python 3.11 or newer for tomllib.")
 
 import tomllib
+
+
+def _load_asset_detect():
+    helper_path = Path(__file__).resolve().parent / "asset_detect.py"
+    spec = importlib.util.spec_from_file_location("gizlet_asset_detect", helper_path)
+    if spec is None or spec.loader is None:
+        sys.exit(f"gizlet-publish.py could not load {helper_path}.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+asset_detect = _load_asset_detect()
 
 DEFAULT_SITE = "https://gizlet.io"
 CLIENT_ID = "gizlet-publish"
@@ -150,8 +165,8 @@ HINTS = {
     "extra_package": "A package matches no [[packages]] entry; declare it in gizlet.toml or leave it out, then upload again.",
     "missing_file": "A Store file that gizlet.toml names was not sent and could not be reused; add the file or fix its path, then upload again.",
     "extra_file": "A Store file was sent that gizlet.toml does not name; run upload again.",
-    "missing_asset": "A shared asset pack declared in [[assets]] was not uploaded or could not be reused; build it with pack-assets (or pass --reuse-assets to reuse an unchanged pack from the latest ready release), then upload again.",
-    "extra_asset": "An asset pack was sent that gizlet.toml does not declare in [[assets]] (or was listed twice); check [[assets]] in gizlet.toml, then upload again.",
+    "missing_asset": "A downloadable [[assets]] pack (download = true) was not uploaded or could not be reused; build it with pack-assets (or pass --reuse-assets to reuse an unchanged pack from the latest ready release), then upload again.",
+    "extra_asset": "An asset pack was sent that gizlet.toml does not declare as download = true in [[assets]] (or was listed twice); check [[assets]] in gizlet.toml, then upload again.",
     "bad_file": "A file's size or sha256 cannot be right; rebuild the packages, then upload again.",
     "too_many_builds": "This gizlet has opened 50 builds today, the limit; upload again tomorrow.",
     "scope": "This credential cannot do that: run login again, or give GIZLET_API_KEY a key with the publish scope.",
@@ -341,9 +356,37 @@ def zip_path_problem(name: str) -> str | None:
     return None
 
 
-def _same_resolved_assets(current, expected: list[dict]) -> bool:
+def _format_manifest_asset(asset: dict, schema: int) -> dict:
+    if schema == 4:
+        return {
+            "name": str(asset["name"]),
+            "mount": str(asset.get("mount") or ""),
+            "size": int(asset["size"]),
+            "sha256": str(asset["sha256"]),
+        }
+    download = asset.get("download", True) is not False
+    out: dict = {"name": str(asset["name"])}
+    if asset.get("title"):
+        out["title"] = asset["title"]
+    if isinstance(asset.get("titles"), dict) and asset["titles"]:
+        out["titles"] = asset["titles"]
+    out["kind"] = str(asset.get("kind") or "dir")
+    out["mount"] = str(asset.get("mount") or "")
+    out["download"] = download
+    out["required"] = asset.get("required", True) is not False
+    if asset.get("detect"):
+        out["detect"] = asset["detect"]
+    if download:
+        out["size"] = int(asset["size"])
+        out["sha256"] = str(asset["sha256"])
+    return out
+
+
+def _same_resolved_assets(current, expected: list[dict], schema: int = 4) -> bool:
     if not isinstance(current, list) or len(current) != len(expected):
         return False
+    if schema == 5:
+        return asset_detect.canonical_json(current) == asset_detect.canonical_json(expected)
     for got, want in zip(current, expected):
         if not isinstance(got, dict):
             return False
@@ -399,7 +442,7 @@ def read_asset_meta(path: Path) -> dict:
 
 
 class PatchedZip:
-    """Zero-copy virtual `.gzl` archive with `manifest.json` (`version` and optional Schema 4 `assets`) and `CHECKSUMS` updated.
+    """Zero-copy virtual `.gzl` archive with `manifest.json` (`version` and optional Schema 4/5 `assets`) and `CHECKSUMS` updated.
 
     Reads only EOCD, Central Directory, `manifest.json`, and `CHECKSUMS`. All unchanged entries
     remain raw byte slices of the original file (preserving Unix 0o755 modes, timestamps,
@@ -419,6 +462,7 @@ class PatchedZip:
         tail: bytes,
         *,
         patched_assets: bool = False,
+        target_schema: int | None = None,
     ):
         self.path = path
         self.name = name
@@ -427,6 +471,7 @@ class PatchedZip:
         self.manifest = manifest
         self.patched = patched
         self.patched_assets = patched_assets
+        self.target_schema = target_schema
         self._segments = segments
         self._tail = tail
 
@@ -438,6 +483,7 @@ class PatchedZip:
         resolved_assets: list[dict] | None = None,
         *,
         default_kind: str = "app",
+        merge_hosted_only: bool = False,
     ) -> "PatchedZip":
         name = path.name
         with path.open("rb") as f:
@@ -563,25 +609,47 @@ class PatchedZip:
             except (UnicodeDecodeError, ValueError):
                 raise Failure(f"{name}: has a manifest.json that is not a JSON object") from None
 
+            target_schema: int | None = None
             normalized_assets: list[dict] | None = None
             if resolved_assets:
-                normalized_assets = [
-                    {
-                        "name": str(a["name"]),
-                        "mount": str(a.get("mount") or ""),
-                        "size": int(a["size"]),
-                        "sha256": str(a["sha256"]),
-                    }
-                    for a in resolved_assets
-                ]
+                if merge_hosted_only:
+                    existing_assets = manifest.get("assets") if isinstance(manifest.get("assets"), list) else None
+                    if isinstance(manifest.get("schema"), bool) or manifest.get("schema") != 5 or existing_assets is None:
+                        raise Failure(f"{name}: merge_hosted_only requires an existing schema 5 manifest with assets")
+                    resolved_by_name = {str(a["name"]): a for a in resolved_assets if isinstance(a, dict) and a.get("name")}
+                    for a in resolved_assets:
+                        if a.get("download") is False:
+                            raise Failure(f"{name}: merge_hosted_only cannot include non-hosted asset {a.get('name')!r}")
+                        if not any(
+                            isinstance(e, dict) and e.get("name") == a.get("name") and e.get("download", True) is not False
+                            for e in existing_assets
+                        ):
+                            raise Failure(
+                                f"{name}: merge_hosted_only asset {a.get('name')!r} does not match an existing hosted slot"
+                            )
+                    target_schema = 5
+                    normalized_assets = []
+                    for existing in existing_assets:
+                        upd = resolved_by_name.get(existing.get("name")) if isinstance(existing, dict) else None
+                        if upd is None:
+                            normalized_assets.append(existing)
+                        else:
+                            normalized_assets.append(_format_manifest_asset({**existing, **upd, "download": True}, 5))
+                else:
+                    # Authoritative replacement: resolved_assets from POST .../builds is the complete slot list.
+                    # Automatically downgrades schema 5 -> 4 when only plain Schema 4 slots remain.
+                    target_schema = 5 if any(asset_detect.asset_uses_schema5(a) for a in resolved_assets) else 4
+                    normalized_assets = [_format_manifest_asset(a, target_schema) for a in resolved_assets]
+
             assets_up_to_date = (
                 normalized_assets is None
                 or (
-                    not isinstance(manifest.get("schema"), bool)
-                    and manifest.get("schema") == 4
+                    target_schema is not None
+                    and not isinstance(manifest.get("schema"), bool)
+                    and manifest.get("schema") == target_schema
                     and isinstance(manifest.get("kind"), str)
                     and bool(manifest.get("kind"))
-                    and _same_resolved_assets(manifest.get("assets"), normalized_assets)
+                    and _same_resolved_assets(manifest.get("assets"), normalized_assets, target_schema)
                 )
             )
             patched_assets = not assets_up_to_date
@@ -593,8 +661,8 @@ class PatchedZip:
                 patched = False
             else:
                 manifest["version"] = target_version
-                if normalized_assets is not None:
-                    manifest["schema"] = 4
+                if normalized_assets is not None and target_schema is not None:
+                    manifest["schema"] = target_schema
                     if not manifest.get("kind"):
                         manifest["kind"] = default_kind
                     manifest["assets"] = normalized_assets
@@ -708,7 +776,18 @@ class PatchedZip:
                     h.update(tail_buf[seg_off : seg_off + seg_len])
             digest = h.hexdigest()
 
-        return cls(path, name, total_size, digest, manifest, patched, segments, tail_buf, patched_assets=patched_assets)
+        return cls(
+            path,
+            name,
+            total_size,
+            digest,
+            manifest,
+            patched,
+            segments,
+            tail_buf,
+            patched_assets=patched_assets,
+            target_schema=target_schema,
+        )
 
     def read_range(self, offset: int, length: int) -> bytes:
         if offset < 0 or length < 0 or offset + length > self.size:
@@ -1407,42 +1486,40 @@ def cmd_create(session, args):
 # pack-assets (deterministic .gzla builder)
 
 
-def parse_declared_assets(project: Project) -> list[dict]:
-    """Validate and return declared `[[assets]]` entries from `gizlet.toml`."""
+def parse_declared_assets(project: Project, *, require_non_empty: bool = True) -> list[dict]:
+    """Validate and return declared `[[assets]]` entries (Schema 4 & 5) from `gizlet.toml`."""
     app_id = project.spec.get("id")
     if not isinstance(app_id, str) or not ID_RE.fullmatch(app_id):
-        raise Failure("gizlet.toml needs a lowercase reverse-DNS id before packing assets.")
+        raise Failure("gizlet.toml needs a lowercase reverse-DNS id.")
     kind = project.spec.get("kind", "app")
     if kind == "runtime":
-        raise Failure("kind = \"runtime\" cannot declare [[assets]].")
+        raise Failure('kind = "runtime" cannot declare [[assets]].')
     raw_assets = project.spec.get("assets")
     if not isinstance(raw_assets, list) or not raw_assets:
-        raise Failure("gizlet.toml declares no [[assets]]; add [[assets]] entries before running pack-assets.")
-    if len(raw_assets) > MAX_ASSETS:
-        raise Failure(f"gizlet.toml declares {len(raw_assets)} [[assets]] entries; at most {MAX_ASSETS} are allowed.")
-    seen: set[str] = set()
-    out: list[dict] = []
-    for idx, entry in enumerate(raw_assets):
-        where = f"assets[{idx}]"
-        if not isinstance(entry, dict):
-            raise Failure(f"{where} in gizlet.toml must be a table.")
-        extra = sorted(set(entry.keys()) - {"name", "mount"})
-        if extra:
-            raise Failure(f"{where} in gizlet.toml has unknown field(s): {', '.join(extra)}.")
-        name = entry.get("name")
-        if not isinstance(name, str) or not ASSET_PACK_NAME.fullmatch(name):
-            raise Failure(f"{where}.name {name!r} must match ^[a-z0-9][a-z0-9._-]{{0,31}}$.")
-        if name in seen:
-            raise Failure(f"{where}.name {name!r} is listed twice in gizlet.toml.")
-        seen.add(name)
-        mount = entry.get("mount", "")
-        if not is_asset_mount(mount):
-            raise Failure(f"{where}.mount {mount!r} must be empty or a canonical relative POSIX path outside .gizlet/.")
-        filename = asset_filename(app_id, name)
-        if not ASSET_FILE_NAME.fullmatch(filename) or ".." in filename:
-            raise Failure(f"{where}: generated filename {filename!r} is invalid or too long.")
-        out.append({"name": name, "mount": mount, "file": filename})
-    return out
+        if require_non_empty:
+            raise Failure("gizlet.toml declares no [[assets]]; add [[assets]] entries first.")
+        return []
+    declared, errors = asset_detect.validate_declared_assets(project.spec, kind)
+    if errors:
+        raise Failure(errors[0])
+    # Validate non-overlapping mounts for locally mountable slots per package.
+    for idx, pkg in enumerate(project.spec.get("packages") or []):
+        if not isinstance(pkg, dict) or not isinstance(pkg.get("assets"), list):
+            continue
+        local_mountable = [
+            declared[n]
+            for n in pkg["assets"]
+            if isinstance(n, str) and n in declared and asset_detect.is_local_mountable_asset(declared[n])
+        ]
+        for a_idx in range(len(local_mountable)):
+            for b_idx in range(a_idx + 1, len(local_mountable)):
+                a_slot, b_slot = local_mountable[a_idx], local_mountable[b_idx]
+                if asset_detect.mounts_overlap(a_slot["mount"], b_slot["mount"]):
+                    raise Failure(
+                        f"packages[{idx}].assets: locally mountable slots {a_slot['name']!r} "
+                        f"(mount {a_slot['mount']!r}) and {b_slot['name']!r} (mount {b_slot['mount']!r}) have overlapping mount paths."
+                    )
+    return list(declared.values())
 
 
 def _web_asset_names(project: Project) -> set[str]:
@@ -1634,9 +1711,9 @@ def cmd_pack_assets(session: Session, args):
                 raise Failure(f"Asset pack {req!r} is not declared in [[assets]] in gizlet.toml.")
             if req not in selected_names:
                 selected_names.append(req)
-        selected = [by_name[n] for n in selected_names]
+        requested = [by_name[n] for n in selected_names]
     else:
-        selected = declared
+        requested = declared
 
     source_map: dict[str, Path] = {}
     for spec in args.source or []:
@@ -1646,11 +1723,32 @@ def cmd_pack_assets(session: Session, args):
         sname = sname.strip()
         if sname not in by_name:
             raise Failure(f"--source names {sname!r}, which is not declared in [[assets]] in gizlet.toml.")
+        if by_name[sname].get("download", True) is False:
+            raise Failure(f"--source names {sname!r}, which has download = false (local-only; not packed or uploaded).")
         if sname in source_map:
             raise Failure(f"--source lists {sname!r} more than once.")
         if not sdir:
             raise Failure(f"--source {spec!r} has an empty directory.")
         source_map[sname] = Path(sdir)
+
+    selected: list[dict] = []
+    for asset in requested:
+        if asset.get("download", True) is False:
+            print(
+                f"Skipping local-only asset slot {asset['name']!r} (download = false; not packed or uploaded).",
+                file=sys.stderr,
+            )
+            continue
+        selected.append(asset)
+
+    if not selected:
+        print(
+            "No downloadable [[assets]] slots to pack (all selected slots have download = false).",
+            file=sys.stderr,
+        )
+        if args.json:
+            print("[]")
+        return 0
 
     out_dir = Path(args.out_dir) if args.out_dir else project.root / "dist"
     web_assets = _web_asset_names(project)
@@ -1696,9 +1794,44 @@ def cmd_pack_assets(session: Session, args):
         print(json.dumps(results, indent=2))
     else:
         for info in results:
+            slot = by_name[info["name"]]
             mount_label = info["mount"] or "(app root)"
-            print(f"Packed {info['name']} -> {out_dir / info['file']} ({human(info['size'])}, mount={mount_label}, sha256={info['sha256']})")
+            dlc_note = ", optional DLC" if slot.get("required", True) is False else ""
+            print(f"Packed {info['name']} -> {out_dir / info['file']} ({human(info['size'])}, mount={mount_label}{dlc_note}, sha256={info['sha256']})")
     return 0
+
+
+# test-detect (local offline [[assets.detect]] verification)
+
+
+def cmd_test_detect(session: Session, args):
+    project = session.project()
+    declared = parse_declared_assets(project, require_non_empty=True)
+    by_name = {a["name"]: a for a in declared}
+    if args.slot:
+        selected: list[dict] = []
+        for sname in args.slot:
+            if sname not in by_name:
+                raise Failure(f"Asset slot {sname!r} is not declared in [[assets]] in gizlet.toml.")
+            if not by_name[sname].get("detect"):
+                raise Failure(f"Asset slot {sname!r} declares no [[assets.detect]] rules.")
+            if by_name[sname] not in selected:
+                selected.append(by_name[sname])
+    else:
+        selected = [a for a in declared if a.get("detect")]
+    if not selected:
+        raise Failure("gizlet.toml declares no [[assets.detect]] rules to test.")
+    if args.max_depth < 0:
+        raise Failure("--max-depth must be non-negative.")
+    try:
+        report = asset_detect.scan_detect_rules(selected, Path(args.scan_path), max_depth=args.max_depth)
+    except (FileNotFoundError, ValueError, OSError) as error:
+        raise Failure(str(error)) from None
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        print(asset_detect.format_detect_report(report))
+    return 0 if all(slot["matches"] for slot in report["slots"]) else 1
 
 
 # upload (4-step protocol with zero-copy ZIP patching & 16 MiB x 3 concurrent part uploads)
@@ -1751,6 +1884,9 @@ def find_local_assets(project: Project, dist: Path, declared_assets: list[dict])
         if name not in declared_by_name:
             warn(f"ignoring {path.name}: gizlet.toml declares no [[assets]] named {name!r}.")
             continue
+        if declared_by_name[name].get("download", True) is False:
+            warn(f"ignoring {path.name}: asset slot {name!r} has download = false and is not uploaded.")
+            continue
         expected_mount = str(declared_by_name[name].get("mount") or "")
         if meta["mount"] != expected_mount:
             raise Failure(
@@ -1776,10 +1912,18 @@ def prepare_assets(
     local_by_name: dict[str, RawBlob] = {}
     for asset in declared_assets:
         name = str(asset["name"])
+        if asset.get("download", True) is False:
+            print(f"Asset slot {name}: local-only (download = false, 0 B uploaded).")
+            continue
         mount = str(asset.get("mount") or "")
+        kind = str(asset.get("kind") or "dir")
         expected_file = str(asset.get("file") or "")
         prev = reusable_assets.get(name)
-        prev_ok = prev is not None and str(prev.get("mount") or "") == mount
+        prev_ok = (
+            prev is not None
+            and str(prev.get("mount") or "") == mount
+            and str(prev.get("kind") or "dir") == kind
+        )
         if reuse_assets and prev_ok:
             prev_size = int(prev.get("size") or 0)
             size_note = f"{human(prev_size)}, " if prev_size else ""
@@ -1787,8 +1931,12 @@ def prepare_assets(
             entries.append({"name": name, "reuse": True})
             continue
         if reuse_assets and prev is not None and not prev_ok and name not in local_assets:
+            if str(prev.get("mount") or "") != mount:
+                raise Failure(
+                    f"Asset pack {name!r} changed mount from {prev.get('mount')!r} to {mount!r}; rebuild it with pack-assets."
+                )
             raise Failure(
-                f"Asset pack {name!r} changed mount from {prev.get('mount')!r} to {mount!r}; rebuild it with pack-assets."
+                f"Asset pack {name!r} changed kind from {prev.get('kind') or 'dir'!r} to {kind!r}; rebuild it with pack-assets."
             )
         if name in local_assets:
             path = local_assets[name]
@@ -1808,8 +1956,13 @@ def prepare_assets(
             entries.append({"name": name, "reuse": True})
             continue
         if prev is not None and not prev_ok:
+            if str(prev.get("mount") or "") != mount:
+                raise Failure(
+                    f"Asset pack {name!r} is not in {dist} and its mount changed from {prev.get('mount')!r} to {mount!r}; "
+                    "rebuild it with pack-assets."
+                )
             raise Failure(
-                f"Asset pack {name!r} is not in {dist} and its mount changed from {prev.get('mount')!r} to {mount!r}; "
+                f"Asset pack {name!r} is not in {dist} and its kind changed from {prev.get('kind') or 'dir'!r} to {kind!r}; "
                 "rebuild it with pack-assets."
             )
         label = f"{name!r} ({expected_file})" if expected_file else repr(name)
@@ -2017,20 +2170,21 @@ def cmd_upload(session: Session, args):
     inspected = session.json("POST", "/api/v1/hosted/inspect", {"gizlet_toml": project.text}, auth=False)
     art_paths = list(inspected.get("files") or [])
     declared_assets = [a for a in (inspected.get("assets") or []) if isinstance(a, dict) and a.get("name")]
+    hosted_declared_assets = [a for a in declared_assets if a.get("download", True) is not False]
 
     dist = (Path(args.dist) if args.dist else project.root / "dist").resolve()
     if not dist.is_dir():
         raise Failure(f"{dist} does not exist; build the packages with ./scripts/dev.sh package, or pass --dist DIR.")
     local_assets = find_local_assets(project, dist, declared_assets)
 
-    # Fetch /manage once if art or shared asset packs need reusable lookup.
+    # Fetch /manage once if art or downloadable shared asset packs need reusable lookup.
     reusable_art: set[str] = set()
     reusable_assets: dict[str, dict] = {}
     need_art_reuse = bool(art_paths) and (
         bool(args.reuse_art) or any(canonical(p) and not (project.root / p).is_file() for p in art_paths)
     )
-    need_asset_reuse = bool(declared_assets) and (
-        bool(args.reuse_assets) or any(str(a["name"]) not in local_assets for a in declared_assets)
+    need_asset_reuse = bool(hosted_declared_assets) and (
+        bool(args.reuse_assets) or any(str(a["name"]) not in local_assets for a in hosted_declared_assets)
     )
     if need_art_reuse or need_asset_reuse:
         try:
@@ -2058,8 +2212,9 @@ def cmd_upload(session: Session, args):
     chosen_pkgs = choose_package_paths(project, dist, inspected.get("packages") or [])
 
     # Step 1: Open build (single auth check -> reserve build #N + upload_token).
+    # Send ONLY download = true slots in body.assets[]; download = false slots are resolved server-side from gizlet.toml.
     open_body: dict = {"gizlet_toml": project.text, "art": art_entries}
-    if declared_assets:
+    if hosted_declared_assets:
         open_body["assets"] = asset_entries
     opened = session.json("POST", f"{base}/builds", open_body)
     build = opened.get("build")
@@ -2078,7 +2233,7 @@ def cmd_upload(session: Session, args):
     }
     default_kind = str(project.spec.get("kind") or "app")
 
-    # Step 2: Patch each .gzl locally (zero-copy) to target_version (+ Schema 4 assets), compute SHA-256, and register packages.
+    # Step 2: Patch each .gzl locally (zero-copy) to target_version (+ Schema 4/5 assets), compute SHA-256, and register packages.
     pkg_payload = []
     for item in chosen_pkgs:
         pkg_asset_names = item.get("assets") or []
@@ -2092,7 +2247,8 @@ def cmd_upload(session: Session, args):
             pkg_resolved = [resolved_by_name[aname] for aname in pkg_asset_names]
         patched = PatchedZip.open(item["path"], target_version, pkg_resolved, default_kind=default_kind)
         if patched.patched:
-            extra_note = f", schema 4 + {len(pkg_resolved)} asset(s)" if pkg_resolved and patched.patched_assets else ""
+            schema_num = patched.target_schema or 4
+            extra_note = f", schema {schema_num} + {len(pkg_resolved)} asset(s)" if pkg_resolved and patched.patched_assets else ""
             status_note = f"patched -> {target_version}{extra_note}"
         else:
             status_note = f"already {target_version}"
@@ -2263,6 +2419,7 @@ COMMANDS = {
     "login": cmd_login,
     "create": cmd_create,
     "pack-assets": cmd_pack_assets,
+    "test-detect": cmd_test_detect,
     "upload": cmd_upload,
     "stable": cmd_stable,
     "status": cmd_status,
@@ -2285,13 +2442,18 @@ def parser():
     commands.add_parser("login", parents=[shared], help="authorize this computer in the browser")
     create = commands.add_parser("create", parents=[shared], help="create the hosted gizlet and write hosted into gizlet.toml")
     create.add_argument("slug", metavar="SLUG", help="its name under your handle: letters, digits, '.', '-', '_'")
-    pack_assets = commands.add_parser("pack-assets", parents=[shared], help="build deterministic shared .gzla asset packs from [[assets]]")
+    pack_assets = commands.add_parser("pack-assets", parents=[shared], help="build deterministic shared .gzla asset packs for download = true [[assets]] slots")
     pack_assets.add_argument("--out-dir", "--out", "--dist", dest="out_dir", metavar="DIR", help="where to write .gzla files (default: dist in the project)")
     pack_assets.add_argument("--source-dir", "--src", dest="source_dir", metavar="DIR", help="source directory for a single pack (or parent directory containing <name>/ or <mount>/)")
     pack_assets.add_argument("--source", "--map", dest="source", action="append", metavar="NAME=DIR", help="map asset pack NAME to source directory DIR (repeatable)")
     pack_assets.add_argument("--name", action="append", metavar="NAME", help="pack only the named [[assets]] entry (repeatable)")
     pack_assets.add_argument("--json", action="store_true", help="print built asset pack metadata as JSON")
-    upload = commands.add_parser("upload", parents=[shared], help="patch .gzl versions (and Schema 4 assets) locally, upload a dev build, and wait for checks")
+    test_detect = commands.add_parser("test-detect", parents=[shared], help="test [[assets.detect]] rules in gizlet.toml against a local directory, file, or .zip archive")
+    test_detect.add_argument("scan_path", metavar="SCAN_PATH", help="directory, single file, or .zip archive to test against")
+    test_detect.add_argument("--slot", action="append", metavar="NAME", help="test only the named [[assets]] slot (repeatable)")
+    test_detect.add_argument("--max-depth", type=int, default=asset_detect.MAX_SCAN_DEPTH, metavar="N", help=f"maximum directory scan depth (default: {asset_detect.MAX_SCAN_DEPTH})")
+    test_detect.add_argument("--json", action="store_true", help="print detect results as JSON")
+    upload = commands.add_parser("upload", parents=[shared], help="patch .gzl versions (and Schema 4/5 assets) locally, upload a dev build, and wait for checks")
     upload.add_argument("--dist", metavar="DIR", help="where the .gzl and .gzla packages are (default: dist in the project)")
     upload.add_argument("--reuse-art", action="store_true", help="reuse store art from the previous ready release when available")
     upload.add_argument("--reuse-assets", action="store_true", help="reuse shared .gzla asset packs from the previous ready release when available")
