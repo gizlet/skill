@@ -189,7 +189,13 @@ mod tests {
         assert!(must_exit(&answer));
         assert_eq!(host.call("fs.external.volumes", json!({})).unwrap_err().code, "permission_denied");
         proxy.join().unwrap();
-        let events = host.events();
+        // The reader sees the proxy close a moment after it does.
+        let mut events = host.events();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while events.last().map(|(event, _)| event.as_str()) != Some("closed") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            events.extend(host.events());
+        }
         assert_eq!(events[0].0, "session.handoff");
         assert_eq!(events.last().unwrap().0, "closed");
         let _ = std::fs::remove_dir_all(dir);
