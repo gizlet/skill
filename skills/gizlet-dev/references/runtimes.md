@@ -1,6 +1,8 @@
 # Shared runtimes and Schema 3 packages
 
-Gizlet OS separates reusable engines, emulators, language runtimes, and compatibility layers from the base OS image (`Runtime 1`) as standalone `kind = "runtime"` packages distributed through the Gizlet Store. Apps declare the runner and engine runtimes they need in `gizlet.toml` and `manifest.json` under **Schema 3**; the Store resolves their dependency closure automatically, handhelds and desktop Launchers install each shared runtime once under `/data/device/packages/runtimes/<id>/` across all profiles, and uninstalling the last dependent app garbage-collects unreferenced runtimes automatically.
+Gizlet OS separates reusable engines, emulators, language runtimes, and compatibility layers from the base OS image (`Runtime 1`) as standalone `kind = "runtime"` packages distributed through the Gizlet Store. Apps declare the runner and engine runtimes they need in `gizlet.toml` and `manifest.json` under **Schema 3** (or **Schema 4** when the app also splits its own cross-platform assets into `[[assets]]` / `.gzla` packs; see [shared asset packs](desktop-packages.md#shared-asset-packs)); the Store resolves their dependency closure automatically, handhelds and desktop Launchers install each shared runtime once under `/data/device/packages/runtimes/<id>/` across all profiles, and uninstalling the last dependent app garbage-collects unreferenced runtimes automatically.
+
+Use `kind = "runtime"` for engines, interpreters, and compatibility layers shared **across different apps**. Use `[[assets]]` + `.gzla` ([shared asset packs](desktop-packages.md#shared-asset-packs)) for **one app or service's own** art, audio, levels, or models shared across its own targets or tiers; a `kind = "runtime"` package itself cannot declare `[[assets]]`.
 
 Check the [package specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md) alongside this guide.
 
@@ -199,13 +201,13 @@ entry = "rom/game.elf"
 
 ### Schema 3 app rules
 
-- **`manifest.json` must emit `"schema": 3` and `"kind": "app"`** whenever `platform`, `runner`, `runtimes`, `args`, or `payload` is declared, and must copy those fields verbatim from `gizlet.toml`.
+- **`manifest.json` must emit `"schema": 3` and `"kind": "app"`** whenever `platform`, `runner`, `runtimes`, `args`, or `payload` is declared (or `"schema": 4` when the package also declares `assets = [...]`; see [shared asset packs](desktop-packages.md#shared-asset-packs)), and must copy those fields verbatim from `gizlet.toml`.
 - **`entry` is always required and non-empty** on `app` packages (canonical relative POSIX path, no leading `/`, no `.` or `..` segments):
   - For `runtime-bunjs`, point to the JavaScript/TypeScript entry file (e.g. `entry = "index.js"` or `"src/main.ts"`).
   - For `runtime-pm`, point to the launch script (e.g. `entry = "port.sh"`).
   - For `runtime-retroarch`, point to the ROM file (e.g. `entry = "rom/game.nes"`).
   - For `runtime-ppsspp`, point to the PSP executable or disc image (e.g. `entry = "rom/game.elf"` or `"rom/game.iso"`).
-  - When `runner` is set, the Store skips ELF executable checks on `entry`. If `payload` is omitted, `entry` must exist as a regular file in the outer `.gzl` zip. If `payload` is set, `entry` lives inside the mounted SquashFS `payload` image and need not exist in the outer zip.
+  - When `runner` is set, the Store skips ELF executable checks on `entry`. If `payload` is omitted, `entry` must exist as a regular file in the outer `.gzl` zip (or inside one of the package's mounted `.gzla` asset packs at `<mount>/<relpath>` under Schema 4). If `payload` is set, `entry` lives inside the mounted SquashFS `payload` image and need not exist in the outer zip.
 - **`runner`** (apps only): canonical lowercase Gizlet source key (`github.com/<owner>/<repo>` or `gizlet.io/<owner>/<slug>`) referencing a ready `kind = "runtime"` package that declares an `entry`. Automatically included in the package's runtime dependency closure. (On-device `gizlet run` also resolves package IDs such as `io.gizlet.runtime-pm` for local sideloaded packages, while Store publishing requires lowercase source keys.)
 - **`runtimes`** (apps and runtimes): optional list of up to 16 unique lowercase source keys referencing additional `kind = "runtime"` packages. Transitive dependencies are resolved topologically without cycles.
 - **`args`** (apps with `runner` only): optional list of up to 32 strings (at most 1024 characters each) forwarded to the runner after `--`.
@@ -295,7 +297,7 @@ Its corresponding `manifest.json` inside the `.gzl` must emit `"schema": 3` and 
 ### Schema 3 runtime rules
 
 - `kind = "runtime"` and `runtime = 1` are required.
-- Disallowed fields: `category`, `subcategories`, `tags`, `platform`, `background`, `web_play`, `settings`, `capabilities`, `runner`, `args`, `payload`.
+- Disallowed fields: `category`, `subcategories`, `tags`, `platform`, `background`, `web_play`, `assets`, `settings`, `capabilities`, `runner`, `args`, `payload`.
 - `[[packages]]` **must** declare `rootfs` (canonical relative path to a SquashFS image with `hsqs` magic, typically `"runtime.sqfs"`).
 - `entry` is **optional**: set it on runnable runners (e.g. `entry = "bin/pm"`, `"bin/launch"`, or `"bin/gizlet-bun"`, either in the outer `.gzl` or inside `rootfs`), and omit it (or set `null` in `manifest.json`) on mount-only engine runtimes such as `runtime-frt` or `runtime-godot4`. A dual-role runtime like `runtime-bunjs` may declare both `entry` and `mount_names`.
 - `mount_names` is optional (runtimes only): up to 16 single-segment filenames (no `/` or `..`, e.g. `["frt_3.5.2.squashfs", "frt_3.5.squashfs"]`) exposed to runners in `GIZLET_RUNTIMES_JSON`.
@@ -363,4 +365,4 @@ Run the [project check](../scripts/check-project.py) with Python 3.11+:
 python3 scripts/check-project.py PROJECT_DIR
 ```
 
-It validates Schema 3 `gizlet.toml` rules (`kind = "runtime"`, `platform`, `rootfs`, `runner`, `runtimes`, `args`, `payload`, `mount_names`), checks any built `.gzl` files in `dist/` for `"schema": 3` and matching `manifest.json` fields, verifies that runner-backed apps without `payload` include their declared `entry` file in the archive, and verifies that declared `rootfs` and `payload` images exist inside the archive with SquashFS `hsqs` headers.
+It validates Schema 3 `gizlet.toml` rules (`kind = "runtime"`, `platform`, `rootfs`, `runner`, `runtimes`, `args`, `payload`, `mount_names`) and Schema 4 shared asset rules (`[[assets]]`, `[[packages]].assets`, `.gzla` `asset.json` / `CHECKSUMS`, hash binding, cross-package path disjointness, and combined size/entry limits), checks any built `.gzl` files in `dist/` for `"schema": 3` or `"schema": 4` and matching `manifest.json` fields, verifies that runner-backed apps without `payload` include their declared `entry` file in the `.gzl` archive or a mounted `.gzla`, and verifies that declared `rootfs` and `payload` images exist inside the `.gzl` archive with SquashFS `hsqs` headers.

@@ -6,7 +6,8 @@ Usage: gizlet-publish.py [--project DIR] [--repo KEY] COMMAND [ARGS]
 Commands:
   login                         Authorize this computer in the browser and store a publish-only token.
   create SLUG                   Create gizlet.io/<your handle>/SLUG from gizlet.toml and write `hosted` into it.
-  upload [--dist DIR]           Patch versions into .gzl packages locally (zero-copy), upload a dev build, and wait for checks.
+  pack-assets [--out-dir DIR]   Build deterministic shared .gzla asset packs from [[assets]] in gizlet.toml.
+  upload [--dist DIR]           Patch versions (and Schema 4 assets) into .gzl packages locally (zero-copy), upload a dev build, and wait for checks.
   stable [--tag TAG | --build N] Point the stable channel at any ready build (instant switch or rollback).
   status                        Show the gizlet's stable pointer, dev release and builds, or list your hosted gizlets.
   logout                        Forget the stored token.
@@ -33,10 +34,13 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -73,8 +77,38 @@ EOCD_SIG = 0x06054B50
 CENTRAL_SIG = 0x02014B50
 LOCAL_SIG = 0x04034B50
 MAX_META_BYTES = 4 * 1024 * 1024
+MAX_MANIFEST_BYTES = 64 * 1024
 MAX_ZIP_ENTRIES = 20_000
 MAX_CD_BYTES = 8 * 1024 * 1024
+MAX_ASSETS = 8
+MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
+MAX_WEB_PACKAGE = 512 * 1024 * 1024
+MAX_UNPACKED = 4 * 1024 * 1024 * 1024
+WEB_TARGET = "wasm32-unknown-emscripten"
+FIXED_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+INCOMPRESSIBLE_EXTS = frozenset({
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".ogg",
+    ".oga",
+    ".ogv",
+    ".opus",
+    ".mp3",
+    ".aac",
+    ".m4a",
+    ".mp4",
+    ".webm",
+    ".flac",
+    ".zip",
+    ".gz",
+    ".xz",
+    ".zst",
+    ".br",
+    ".woff2",
+})
 
 OWNER_RE = r"[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?"
 SLUG_RE = r"[a-z0-9._-]{1,100}"
@@ -90,6 +124,9 @@ VERSION_LINE = re.compile(r"([ \t]*version[ \t]*=[ \t]*)([\"'])([^\"'\r\n]*)\2")
 DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 CHECKSUM_MANIFEST_LINE = re.compile(r"^([0-9a-fA-F]{64})( [ *])manifest\.json(\r?)$")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
+ASSET_PACK_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
+ASSET_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,199}")
+ID_RE = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)+")
 
 # What to do about each error code of the publish API, in one line.
 HINTS = {
@@ -113,6 +150,8 @@ HINTS = {
     "extra_package": "A package matches no [[packages]] entry; declare it in gizlet.toml or leave it out, then upload again.",
     "missing_file": "A Store file that gizlet.toml names was not sent and could not be reused; add the file or fix its path, then upload again.",
     "extra_file": "A Store file was sent that gizlet.toml does not name; run upload again.",
+    "missing_asset": "A shared asset pack declared in [[assets]] was not uploaded or could not be reused; build it with pack-assets (or pass --reuse-assets to reuse an unchanged pack from the latest ready release), then upload again.",
+    "extra_asset": "An asset pack was sent that gizlet.toml does not declare in [[assets]] (or was listed twice); check [[assets]] in gizlet.toml, then upload again.",
     "bad_file": "A file's size or sha256 cannot be right; rebuild the packages, then upload again.",
     "too_many_builds": "This gizlet has opened 50 builds today, the limit; upload again tomorrow.",
     "scope": "This credential cannot do that: run login again, or give GIZLET_API_KEY a key with the publish scope.",
@@ -130,7 +169,7 @@ HINTS = {
     "bad_request": "Pass --tag TAG or --build N for a ready release (run status to list them).",
     "not_promotable": "That release cannot become stable: pick a ready release from status, or upload a new build.",
     "not_ready": "That release has not finished checking yet; wait for it in status, then run stable again.",
-    "source_not_mirrored": "That release's packages are no longer in storage; upload a fresh build first.",
+    "source_not_mirrored": "That release's packages or asset packs are no longer in storage; upload a fresh build first.",
     "infected": "That release was quarantined by malware checks and cannot be marked stable.",
     "repeat_infringer": "This account or repository owner is suspended from publishing.",
     # Publish console only
@@ -266,8 +305,101 @@ def _build_stored_entry(name: str, data: bytes, template: dict) -> tuple[bytes, 
     return local, central
 
 
+def asset_filename(app_id: str, name: str) -> str:
+    return f"{app_id}-assets-{name}.gzla"
+
+
+def landing_name(name: str) -> str:
+    return unicodedata.normalize("NFC", name.rstrip("/")).lower()
+
+
+def is_asset_mount(mount) -> bool:
+    if not isinstance(mount, str):
+        return False
+    if mount == "":
+        return True
+    if not (0 < len(mount) <= 200) or "\\" in mount or ":" in mount or "\0" in mount:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in mount):
+        return False
+    if any(part in ("", ".", "..") for part in mount.split("/")):
+        return False
+    first = unicodedata.normalize("NFC", mount.split("/", 1)[0]).lower()
+    return first != ".gizlet"
+
+
+def zip_path_problem(name: str) -> str | None:
+    if not name:
+        return "is empty"
+    if "\\" in name or re.match(r"^[A-Za-z]:", name):
+        return "is not a relative POSIX path"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        return "has a control character"
+    trimmed = name[:-1] if name.endswith("/") else name
+    if any(part in ("", ".", "..") for part in trimmed.split("/")):
+        return "is not canonical (empty, . or .. segment)"
+    return None
+
+
+def _same_resolved_assets(current, expected: list[dict]) -> bool:
+    if not isinstance(current, list) or len(current) != len(expected):
+        return False
+    for got, want in zip(current, expected):
+        if not isinstance(got, dict):
+            return False
+        if not set(got.keys()).issubset({"name", "mount", "size", "sha256"}):
+            return False
+        got_mount = got.get("mount", "")
+        got_size = got.get("size")
+        if (
+            got.get("name") != want["name"]
+            or got_mount != want["mount"]
+            or isinstance(got_size, bool)
+            or got_size != want["size"]
+            or got.get("sha256") != want["sha256"]
+        ):
+            return False
+    return True
+
+
+def read_asset_meta(path: Path) -> dict:
+    """Read and validate root `asset.json` (Schema 1) from a `.gzla` archive."""
+    with zipfile.ZipFile(path) as archive:
+        matches = [info for info in archive.infolist() if info.filename == "asset.json"]
+        if len(matches) != 1:
+            raise ValueError("has no asset.json at its root" if not matches else "has asset.json twice")
+        info = matches[0]
+        if info.is_dir():
+            raise ValueError("asset.json is a directory")
+        if info.file_size > MAX_MANIFEST_BYTES:
+            raise ValueError("asset.json is larger than 64 KiB")
+        raw = archive.read(info)
+    parsed = json.loads(raw.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("asset.json is not a JSON object")
+    for forbidden in ("version", "target", "tier"):
+        if forbidden in parsed:
+            raise ValueError(f"asset.json must not contain {forbidden}")
+    extra = sorted(set(parsed.keys()) - {"schema", "id", "name", "mount"})
+    if extra:
+        raise ValueError(f"asset.json has unexpected field(s): {', '.join(extra)}")
+    schema = parsed.get("schema")
+    if isinstance(schema, bool) or schema != 1:
+        raise ValueError(f"asset.json has schema {schema!r}; only 1 is supported")
+    app_id = parsed.get("id")
+    asset_name = parsed.get("name")
+    mount = parsed.get("mount", "")
+    if not isinstance(app_id, str) or not app_id:
+        raise ValueError("asset.json has no id")
+    if not isinstance(asset_name, str) or not ASSET_PACK_NAME.fullmatch(asset_name):
+        raise ValueError(f"asset.json has invalid name {asset_name!r}")
+    if not is_asset_mount(mount):
+        raise ValueError(f"asset.json has invalid mount {mount!r}")
+    return {"schema": 1, "id": app_id, "name": asset_name, "mount": mount}
+
+
 class PatchedZip:
-    """Zero-copy virtual `.gzl` archive with `manifest.json`'s `version` and `CHECKSUMS` updated.
+    """Zero-copy virtual `.gzl` archive with `manifest.json` (`version` and optional Schema 4 `assets`) and `CHECKSUMS` updated.
 
     Reads only EOCD, Central Directory, `manifest.json`, and `CHECKSUMS`. All unchanged entries
     remain raw byte slices of the original file (preserving Unix 0o755 modes, timestamps,
@@ -285,6 +417,8 @@ class PatchedZip:
         patched: bool,
         segments: list[tuple[str, int, int]],
         tail: bytes,
+        *,
+        patched_assets: bool = False,
     ):
         self.path = path
         self.name = name
@@ -292,11 +426,19 @@ class PatchedZip:
         self.sha256 = sha256
         self.manifest = manifest
         self.patched = patched
+        self.patched_assets = patched_assets
         self._segments = segments
         self._tail = tail
 
     @classmethod
-    def open(cls, path: Path, target_version: str) -> "PatchedZip":
+    def open(
+        cls,
+        path: Path,
+        target_version: str,
+        resolved_assets: list[dict] | None = None,
+        *,
+        default_kind: str = "app",
+    ) -> "PatchedZip":
         name = path.name
         with path.open("rb") as f:
             file_size = os.fstat(f.fileno()).st_size
@@ -421,13 +563,41 @@ class PatchedZip:
             except (UnicodeDecodeError, ValueError):
                 raise Failure(f"{name}: has a manifest.json that is not a JSON object") from None
 
-            if manifest.get("version") == target_version:
+            normalized_assets: list[dict] | None = None
+            if resolved_assets:
+                normalized_assets = [
+                    {
+                        "name": str(a["name"]),
+                        "mount": str(a.get("mount") or ""),
+                        "size": int(a["size"]),
+                        "sha256": str(a["sha256"]),
+                    }
+                    for a in resolved_assets
+                ]
+            assets_up_to_date = (
+                normalized_assets is None
+                or (
+                    not isinstance(manifest.get("schema"), bool)
+                    and manifest.get("schema") == 4
+                    and isinstance(manifest.get("kind"), str)
+                    and bool(manifest.get("kind"))
+                    and _same_resolved_assets(manifest.get("assets"), normalized_assets)
+                )
+            )
+            patched_assets = not assets_up_to_date
+
+            if manifest.get("version") == target_version and assets_up_to_date:
                 segments = [("file", 0, file_size)]
                 tail_buf = b""
                 total_size = file_size
                 patched = False
             else:
                 manifest["version"] = target_version
+                if normalized_assets is not None:
+                    manifest["schema"] = 4
+                    if not manifest.get("kind"):
+                        manifest["kind"] = default_kind
+                    manifest["assets"] = normalized_assets
                 manifest_bytes = (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
                 manifest_sum = hashlib.sha256(manifest_bytes).hexdigest()
 
@@ -538,7 +708,7 @@ class PatchedZip:
                     h.update(tail_buf[seg_off : seg_off + seg_len])
             digest = h.hexdigest()
 
-        return cls(path, name, total_size, digest, manifest, patched, segments, tail_buf)
+        return cls(path, name, total_size, digest, manifest, patched, segments, tail_buf, patched_assets=patched_assets)
 
     def read_range(self, offset: int, length: int) -> bytes:
         if offset < 0 or length < 0 or offset + length > self.size:
@@ -1234,6 +1404,303 @@ def cmd_create(session, args):
     return 0
 
 
+# pack-assets (deterministic .gzla builder)
+
+
+def parse_declared_assets(project: Project) -> list[dict]:
+    """Validate and return declared `[[assets]]` entries from `gizlet.toml`."""
+    app_id = project.spec.get("id")
+    if not isinstance(app_id, str) or not ID_RE.fullmatch(app_id):
+        raise Failure("gizlet.toml needs a lowercase reverse-DNS id before packing assets.")
+    kind = project.spec.get("kind", "app")
+    if kind == "runtime":
+        raise Failure("kind = \"runtime\" cannot declare [[assets]].")
+    raw_assets = project.spec.get("assets")
+    if not isinstance(raw_assets, list) or not raw_assets:
+        raise Failure("gizlet.toml declares no [[assets]]; add [[assets]] entries before running pack-assets.")
+    if len(raw_assets) > MAX_ASSETS:
+        raise Failure(f"gizlet.toml declares {len(raw_assets)} [[assets]] entries; at most {MAX_ASSETS} are allowed.")
+    seen: set[str] = set()
+    out: list[dict] = []
+    for idx, entry in enumerate(raw_assets):
+        where = f"assets[{idx}]"
+        if not isinstance(entry, dict):
+            raise Failure(f"{where} in gizlet.toml must be a table.")
+        extra = sorted(set(entry.keys()) - {"name", "mount"})
+        if extra:
+            raise Failure(f"{where} in gizlet.toml has unknown field(s): {', '.join(extra)}.")
+        name = entry.get("name")
+        if not isinstance(name, str) or not ASSET_PACK_NAME.fullmatch(name):
+            raise Failure(f"{where}.name {name!r} must match ^[a-z0-9][a-z0-9._-]{{0,31}}$.")
+        if name in seen:
+            raise Failure(f"{where}.name {name!r} is listed twice in gizlet.toml.")
+        seen.add(name)
+        mount = entry.get("mount", "")
+        if not is_asset_mount(mount):
+            raise Failure(f"{where}.mount {mount!r} must be empty or a canonical relative POSIX path outside .gizlet/.")
+        filename = asset_filename(app_id, name)
+        if not ASSET_FILE_NAME.fullmatch(filename) or ".." in filename:
+            raise Failure(f"{where}: generated filename {filename!r} is invalid or too long.")
+        out.append({"name": name, "mount": mount, "file": filename})
+    return out
+
+
+def _web_asset_names(project: Project) -> set[str]:
+    names: set[str] = set()
+    for pkg in project.spec.get("packages") or []:
+        if isinstance(pkg, dict) and pkg.get("target") == WEB_TARGET:
+            for item in pkg.get("assets") or []:
+                if isinstance(item, str):
+                    names.add(item)
+    return names
+
+
+def _stream_file_sha256(path: Path) -> tuple[str, int]:
+    h = hashlib.sha256()
+    total = 0
+    with path.open("rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+            total += len(chunk)
+    return h.hexdigest(), total
+
+
+def build_asset_pack(
+    app_id: str,
+    name: str,
+    mount: str,
+    source_dir: Path,
+    out_dir: Path,
+    *,
+    web_limit: bool = False,
+) -> dict:
+    """Build a deterministic Schema 1 `.gzla` archive from `source_dir` into `out_dir`."""
+    if not source_dir.is_dir():
+        raise Failure(f"Source directory for asset pack {name!r} does not exist: {source_dir}")
+    filename = asset_filename(app_id, name)
+    files: list[tuple[str, Path, int]] = []
+    seen_landed: dict[str, tuple[str, bool]] = {}
+    seen_ancestors: set[str] = set()
+    prefix = f"{mount}/" if mount else ""
+
+    def record_landed(rel_path: str, is_dir: bool) -> None:
+        land = landing_name(rel_path)
+        prev = seen_landed.get(land)
+        if prev is not None and not (prev[1] and is_dir):
+            raise Failure(f"{source_dir}: {rel_path!r} and {prev[0]!r} collide on case-insensitive filesystems.")
+        slash = land.find("/")
+        while slash > 0:
+            anc = seen_landed.get(land[:slash])
+            if anc is not None and not anc[1]:
+                raise Failure(f"{source_dir}: {rel_path!r} collides with file {anc[0]!r} on case-insensitive filesystems.")
+            seen_ancestors.add(land[:slash])
+            slash = land.find("/", slash + 1)
+        if not is_dir and land in seen_ancestors:
+            raise Failure(f"{source_dir}: file {rel_path!r} collides with a directory of the same name on case-insensitive filesystems.")
+        if prev is None or not is_dir:
+            seen_landed[land] = (rel_path, is_dir)
+
+    for dirpath, dirnames, filenames in os.walk(source_dir, followlinks=False):
+        dirnames.sort()
+        filenames.sort()
+        cur_dir = Path(dirpath)
+        for dname in dirnames:
+            dpath = cur_dir / dname
+            st = os.lstat(dpath)
+            rel = dpath.relative_to(source_dir).as_posix()
+            if stat.S_ISLNK(st.st_mode):
+                raise Failure(f"{source_dir}: symbolic link {rel!r} is not allowed in a .gzla asset pack.")
+            prob = zip_path_problem(rel + "/")
+            if prob:
+                raise Failure(f"{source_dir}: directory {rel!r} {prob}.")
+            land = landing_name(rel)
+            if land == ".gizlet" or land.startswith(".gizlet/"):
+                raise Failure(f"{source_dir}: reserved directory {rel!r} is forbidden in a .gzla asset pack.")
+            mounted_land = landing_name(f"{prefix}{rel}")
+            if mounted_land == ".gizlet" or mounted_land.startswith(".gizlet/"):
+                raise Failure(f"{source_dir}: directory {rel!r} mounts onto reserved .gizlet/ path.")
+            record_landed(rel + "/", True)
+
+        for fname in filenames:
+            fpath = cur_dir / fname
+            st = os.lstat(fpath)
+            rel = fpath.relative_to(source_dir).as_posix()
+            if stat.S_ISLNK(st.st_mode):
+                raise Failure(f"{source_dir}: symbolic link {rel!r} is not allowed in a .gzla asset pack.")
+            if not stat.S_ISREG(st.st_mode):
+                raise Failure(f"{source_dir}: special file {rel!r} is not allowed in a .gzla asset pack.")
+            prob = zip_path_problem(rel)
+            if prob:
+                raise Failure(f"{source_dir}: file {rel!r} {prob}.")
+            land = landing_name(rel)
+            if land == "asset.json" or land == "checksums":
+                raise Failure(f"{source_dir}: {rel!r} conflicts with generated root metadata; remove it from the asset source directory.")
+            if land == "manifest.json" or land.endswith("/manifest.json"):
+                raise Failure(f"{source_dir}: forbidden manifest.json at {rel!r} inside a .gzla asset pack.")
+            if land == ".gizlet" or land.startswith(".gizlet/"):
+                raise Failure(f"{source_dir}: reserved path {rel!r} is forbidden in a .gzla asset pack.")
+            mounted_land = landing_name(f"{prefix}{rel}")
+            if mounted_land in (".gizlet", "manifest.json") or mounted_land.startswith(".gizlet/"):
+                raise Failure(f"{source_dir}: {rel!r} mounts onto forbidden path {prefix}{rel!r}.")
+            record_landed(rel, False)
+            files.append((rel, fpath, st.st_size))
+
+    if not files:
+        raise Failure(f"{source_dir}: contains no files to pack for asset pack {name!r}.")
+    if len(files) + 2 > MAX_ZIP_ENTRIES:
+        raise Failure(f"Asset pack {name!r} has {len(files) + 2} entries, exceeding the {MAX_ZIP_ENTRIES} entry limit.")
+
+    files.sort(key=lambda item: item[0])
+
+    asset_meta = {"schema": 1, "id": app_id, "name": name, "mount": mount}
+    asset_json_bytes = (json.dumps(asset_meta, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    asset_json_sha = hashlib.sha256(asset_json_bytes).hexdigest()
+
+    checksum_entries: list[tuple[str, str]] = [("asset.json", asset_json_sha)]
+    unpacked_total = len(asset_json_bytes)
+    for rel, fpath, _ in files:
+        digest, fsize = _stream_file_sha256(fpath)
+        checksum_entries.append((rel, digest))
+        unpacked_total += fsize
+
+    checksum_entries.sort(key=lambda item: item[0])
+    checksums_bytes = "".join(f"{sha}  {rel}\n" for rel, sha in checksum_entries).encode("utf-8")
+    if len(checksums_bytes) > MAX_META_BYTES:
+        raise Failure(f"Asset pack {name!r} CHECKSUMS exceeds {human(MAX_META_BYTES)}.")
+    unpacked_total += len(checksums_bytes)
+
+    if unpacked_total > MAX_UNPACKED:
+        raise Failure(f"Asset pack {name!r} unpacks to {human(unpacked_total)}, exceeding the 4 GiB limit.")
+    if web_limit and unpacked_total > MAX_WEB_PACKAGE:
+        raise Failure(f"Asset pack {name!r} unpacks to {human(unpacked_total)}, exceeding the 512 MiB web limit.")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    final_path = out_dir / filename
+    fd, tmp_name = tempfile.mkstemp(dir=out_dir, prefix=f".{filename}.", suffix=".tmp")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=False) as zf:
+            def make_info(arcname: str, compress_type: int) -> zipfile.ZipInfo:
+                zi = zipfile.ZipInfo(arcname, date_time=FIXED_ZIP_TIME)
+                zi.create_system = 3
+                zi.external_attr = 0o100644 << 16
+                zi.compress_type = compress_type
+                return zi
+
+            zf.writestr(make_info("asset.json", zipfile.ZIP_STORED), asset_json_bytes)
+            zf.writestr(make_info("CHECKSUMS", zipfile.ZIP_STORED), checksums_bytes)
+            for rel, fpath, fsize in files:
+                ext = Path(rel).suffix.lower()
+                ctype = zipfile.ZIP_STORED if (fsize == 0 or ext in INCOMPRESSIBLE_EXTS) else zipfile.ZIP_DEFLATED
+                zi = make_info(rel, ctype)
+                with fpath.open("rb") as src, zf.open(zi, "w") as dst:
+                    while chunk := src.read(1 << 20):
+                        dst.write(chunk)
+
+        out_sha, out_size = _stream_file_sha256(tmp_path)
+        max_compressed = MAX_WEB_PACKAGE if web_limit else MAX_PACKAGE_BYTES
+        if out_size > max_compressed:
+            limit_label = "512 MiB web limit" if web_limit else "2 GiB limit"
+            raise Failure(f"Asset pack {name!r} is {human(out_size)}, exceeding the {limit_label}.")
+        if out_size > 0xFFFFFFFF:
+            raise Failure(f"Asset pack {name!r} exceeds the non-ZIP64 archive limit.")
+        os.replace(tmp_path, final_path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    return {
+        "name": name,
+        "mount": mount,
+        "file": filename,
+        "size": out_size,
+        "sha256": out_sha,
+    }
+
+
+def cmd_pack_assets(session: Session, args):
+    project = session.project()
+    declared = parse_declared_assets(project)
+    by_name = {a["name"]: a for a in declared}
+
+    selected_names: list[str] = []
+    if args.name:
+        for req in args.name:
+            if req not in by_name:
+                raise Failure(f"Asset pack {req!r} is not declared in [[assets]] in gizlet.toml.")
+            if req not in selected_names:
+                selected_names.append(req)
+        selected = [by_name[n] for n in selected_names]
+    else:
+        selected = declared
+
+    source_map: dict[str, Path] = {}
+    for spec in args.source or []:
+        if "=" not in spec:
+            raise Failure(f"--source {spec!r} must have the form NAME=DIR.")
+        sname, sdir = spec.split("=", 1)
+        sname = sname.strip()
+        if sname not in by_name:
+            raise Failure(f"--source names {sname!r}, which is not declared in [[assets]] in gizlet.toml.")
+        if sname in source_map:
+            raise Failure(f"--source lists {sname!r} more than once.")
+        if not sdir:
+            raise Failure(f"--source {spec!r} has an empty directory.")
+        source_map[sname] = Path(sdir)
+
+    out_dir = Path(args.out_dir) if args.out_dir else project.root / "dist"
+    web_assets = _web_asset_names(project)
+    results: list[dict] = []
+
+    for asset in selected:
+        name = asset["name"]
+        mount = asset["mount"]
+        if name in source_map:
+            src_dir = source_map[name]
+        elif args.source_dir:
+            base_dir = Path(args.source_dir)
+            if len(selected) == 1:
+                src_dir = base_dir
+            elif (base_dir / name).is_dir():
+                src_dir = base_dir / name
+            elif mount and (base_dir / mount).is_dir():
+                src_dir = base_dir / mount
+            else:
+                raise Failure(
+                    f"Cannot find source directory for asset pack {name!r} under {base_dir}; "
+                    f"pass --source {name}=DIR or --name {name} --source-dir DIR."
+                )
+        elif mount:
+            src_dir = project.root / mount
+        else:
+            raise Failure(
+                f"Asset pack {name!r} mounts at the app root (mount = \"\"); "
+                f"pass --source {name}=DIR (or --source-dir DIR)."
+            )
+
+        info = build_asset_pack(
+            project.spec["id"],
+            name,
+            mount,
+            src_dir,
+            out_dir,
+            web_limit=name in web_assets,
+        )
+        results.append(info)
+
+    if args.json:
+        print(json.dumps(results, indent=2))
+    else:
+        for info in results:
+            mount_label = info["mount"] or "(app root)"
+            print(f"Packed {info['name']} -> {out_dir / info['file']} ({human(info['size'])}, mount={mount_label}, sha256={info['sha256']})")
+    return 0
+
+
 # upload (4-step protocol with zero-copy ZIP patching & 16 MiB x 3 concurrent part uploads)
 
 
@@ -1265,6 +1732,94 @@ def read_manifest(path: Path):
         return json.loads(archive.read("manifest.json"))
 
 
+def find_local_assets(project: Project, dist: Path, declared_assets: list[dict]) -> dict[str, Path]:
+    """Scan `dist` for `.gzla` asset packs matching this project's `id` and declared `[[assets]]`."""
+    if not dist.is_dir():
+        return {}
+    declared_by_name = {str(a["name"]): a for a in declared_assets if isinstance(a, dict) and a.get("name")}
+    newest: dict[str, tuple[float, Path]] = {}
+    for path in sorted(dist.glob("*.gzla")):
+        try:
+            meta = read_asset_meta(path)
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+            warn(f"skipping {path.name}: no readable asset.json ({error}).")
+            continue
+        if meta["id"] != project.spec.get("id"):
+            warn(f"skipping {path.name}: it is an asset pack of {meta['id']}, not {project.spec.get('id')}.")
+            continue
+        name = meta["name"]
+        if name not in declared_by_name:
+            warn(f"ignoring {path.name}: gizlet.toml declares no [[assets]] named {name!r}.")
+            continue
+        expected_mount = str(declared_by_name[name].get("mount") or "")
+        if meta["mount"] != expected_mount:
+            raise Failure(
+                f"{path.name} has mount {meta['mount']!r} in asset.json, but gizlet.toml says {expected_mount!r}; "
+                "rebuild it with pack-assets."
+            )
+        modified = path.stat().st_mtime
+        if name not in newest or modified > newest[name][0]:
+            newest[name] = (modified, path)
+    return {name: entry[1] for name, entry in newest.items()}
+
+
+def prepare_assets(
+    declared_assets: list[dict],
+    local_assets: dict[str, Path],
+    reusable_assets: dict[str, dict],
+    *,
+    dist: Path,
+    reuse_assets: bool,
+) -> tuple[list[dict], dict[str, RawBlob], dict[str, RawBlob]]:
+    entries: list[dict] = []
+    blobs: dict[str, RawBlob] = {}
+    local_by_name: dict[str, RawBlob] = {}
+    for asset in declared_assets:
+        name = str(asset["name"])
+        mount = str(asset.get("mount") or "")
+        expected_file = str(asset.get("file") or "")
+        prev = reusable_assets.get(name)
+        prev_ok = prev is not None and str(prev.get("mount") or "") == mount
+        if reuse_assets and prev_ok:
+            prev_size = int(prev.get("size") or 0)
+            size_note = f"{human(prev_size)}, " if prev_size else ""
+            print(f"Asset pack {name}: Reused ({size_note}0 B uploaded).")
+            entries.append({"name": name, "reuse": True})
+            continue
+        if reuse_assets and prev is not None and not prev_ok and name not in local_assets:
+            raise Failure(
+                f"Asset pack {name!r} changed mount from {prev.get('mount')!r} to {mount!r}; rebuild it with pack-assets."
+            )
+        if name in local_assets:
+            path = local_assets[name]
+            blob = RawBlob(path, path.name)
+            if reuse_assets:
+                print(f"Asset pack {name}: not reusable from previous release, using local {blob.name} ({human(blob.size)}).")
+            else:
+                print(f"Asset pack {name}: {blob.name} ({human(blob.size)})")
+            entries.append({"name": name, "size": blob.size, "sha256": blob.sha256})
+            blobs.setdefault(blob.sha256, blob)
+            local_by_name[name] = blob
+            continue
+        if prev_ok:
+            prev_size = int(prev.get("size") or 0)
+            size_note = f"{human(prev_size)}, " if prev_size else ""
+            print(f"Asset pack {name}: not in {dist}, Reused ({size_note}0 B uploaded).")
+            entries.append({"name": name, "reuse": True})
+            continue
+        if prev is not None and not prev_ok:
+            raise Failure(
+                f"Asset pack {name!r} is not in {dist} and its mount changed from {prev.get('mount')!r} to {mount!r}; "
+                "rebuild it with pack-assets."
+            )
+        label = f"{name!r} ({expected_file})" if expected_file else repr(name)
+        raise Failure(
+            f"Asset pack {label} is not in {dist} and not reusable from a previous release; "
+            "build it with pack-assets."
+        )
+    return entries, blobs, local_by_name
+
+
 def choose_package_paths(project: Project, dist: Path, declared: list) -> list[dict]:
     if not dist.is_dir():
         raise Failure(f"{dist} does not exist; build the packages with ./scripts/dev.sh package, or pass --dist DIR.")
@@ -1285,17 +1840,25 @@ def choose_package_paths(project: Project, dist: Path, declared: list) -> list[d
         modified = path.stat().st_mtime
         if pair not in newest or modified > newest[pair][0]:
             newest[pair] = (modified, path)
-    wanted = [(package.get("target"), package.get("tier")) for package in declared if isinstance(package, dict)]
+    toml_assets_by_pair: dict[tuple, list[str]] = {}
+    for pkg in project.spec.get("packages") or []:
+        if isinstance(pkg, dict) and isinstance(pkg.get("assets"), list):
+            toml_assets_by_pair[(pkg.get("target"), pkg.get("tier"))] = [str(a) for a in pkg["assets"]]
+    wanted_specs = [package for package in declared if isinstance(package, dict)]
+    wanted = [(package.get("target"), package.get("tier")) for package in wanted_specs]
     missing = [f"{target} {tier}" for target, tier in wanted if (target, tier) not in newest]
     if missing:
         raise Failure(f"{dist} has no .gzl for {', '.join(missing)}; build them with ./scripts/dev.sh package, then upload again.")
     for target, tier in sorted(newest.keys() - set(wanted), key=str):
         warn(f"ignoring {newest[(target, tier)][1].name}: gizlet.toml declares no {target} {tier} package.")
     chosen = []
-    for target, tier in wanted:
+    for package in wanted_specs:
+        target, tier = package.get("target"), package.get("tier")
         path = newest[(target, tier)][1]
+        raw_pkg_assets = package.get("assets")
+        pkg_assets = [str(a) for a in raw_pkg_assets] if isinstance(raw_pkg_assets, list) else toml_assets_by_pair.get((target, tier), [])
         print(f"Package {target} {tier}: {path.name}")
-        chosen.append({"path": path, "target": target, "tier": tier})
+        chosen.append({"path": path, "target": target, "tier": tier, "assets": pkg_assets})
     return chosen
 
 
@@ -1453,23 +2016,52 @@ def cmd_upload(session: Session, args):
     session.token()
     inspected = session.json("POST", "/api/v1/hosted/inspect", {"gizlet_toml": project.text}, auth=False)
     art_paths = list(inspected.get("files") or [])
+    declared_assets = [a for a in (inspected.get("assets") or []) if isinstance(a, dict) and a.get("name")]
 
-    # Fetch latest_art if --reuse-art was requested or any referenced art file is missing locally.
-    reusable: set[str] = set()
-    need_reusable = bool(args.reuse_art) or any(canonical(p) and not (project.root / p).is_file() for p in art_paths)
-    if need_reusable and art_paths:
+    dist = (Path(args.dist) if args.dist else project.root / "dist").resolve()
+    if not dist.is_dir():
+        raise Failure(f"{dist} does not exist; build the packages with ./scripts/dev.sh package, or pass --dist DIR.")
+    local_assets = find_local_assets(project, dist, declared_assets)
+
+    # Fetch /manage once if art or shared asset packs need reusable lookup.
+    reusable_art: set[str] = set()
+    reusable_assets: dict[str, dict] = {}
+    need_art_reuse = bool(art_paths) and (
+        bool(args.reuse_art) or any(canonical(p) and not (project.root / p).is_file() for p in art_paths)
+    )
+    need_asset_reuse = bool(declared_assets) and (
+        bool(args.reuse_assets) or any(str(a["name"]) not in local_assets for a in declared_assets)
+    )
+    if need_art_reuse or need_asset_reuse:
         try:
             manage = session.json("GET", f"{base}/manage")
-            reusable = {str(a["path"]) for a in (manage.get("latest_art") or []) if isinstance(a, dict) and a.get("path")}
+            reusable_art = {str(a["path"]) for a in (manage.get("latest_art") or []) if isinstance(a, dict) and a.get("path")}
+            reusable_assets = {
+                str(a["name"]): a
+                for a in (manage.get("latest_reusable_assets") or [])
+                if isinstance(a, dict) and a.get("name")
+            }
         except ApiError:
-            reusable = set()
+            reusable_art = set()
+            reusable_assets = {}
 
-    art_entries, blobs = prepare_art(project, art_paths, reusable, reuse_art=bool(args.reuse_art))
-    dist = Path(args.dist) if args.dist else project.root / "dist"
-    chosen_pkgs = choose_package_paths(project, dist.resolve(), inspected.get("packages") or [])
+    art_entries, blobs = prepare_art(project, art_paths, reusable_art, reuse_art=bool(args.reuse_art))
+    asset_entries, asset_blobs, local_asset_blobs = prepare_assets(
+        declared_assets,
+        local_assets,
+        reusable_assets,
+        dist=dist,
+        reuse_assets=bool(args.reuse_assets),
+    )
+    for sha, blob in asset_blobs.items():
+        blobs.setdefault(sha, blob)
+    chosen_pkgs = choose_package_paths(project, dist, inspected.get("packages") or [])
 
     # Step 1: Open build (single auth check -> reserve build #N + upload_token).
-    opened = session.json("POST", f"{base}/builds", {"gizlet_toml": project.text, "art": art_entries})
+    open_body: dict = {"gizlet_toml": project.text, "art": art_entries}
+    if declared_assets:
+        open_body["assets"] = asset_entries
+    opened = session.json("POST", f"{base}/builds", open_body)
     build = opened.get("build")
     tag = opened.get("tag")
     target_version = opened.get("version") or (tag.removeprefix("v") if isinstance(tag, str) else None)
@@ -1479,11 +2071,31 @@ def cmd_upload(session: Session, args):
         raise Failure(f"{session.site} opened no usable build; run upload again later.")
     print(f"Opened build #{build} ({tag}) of {key}.")
 
-    # Step 2: Patch each .gzl locally (zero-copy) to target_version, compute SHA-256, and register packages.
+    resolved_by_name: dict[str, dict] = {
+        str(a["name"]): a
+        for a in (opened.get("resolved_assets") or [])
+        if isinstance(a, dict) and a.get("name")
+    }
+    default_kind = str(project.spec.get("kind") or "app")
+
+    # Step 2: Patch each .gzl locally (zero-copy) to target_version (+ Schema 4 assets), compute SHA-256, and register packages.
     pkg_payload = []
     for item in chosen_pkgs:
-        patched = PatchedZip.open(item["path"], target_version)
-        status_note = f"patched -> {target_version}" if patched.patched else f"already {target_version}"
+        pkg_asset_names = item.get("assets") or []
+        pkg_resolved: list[dict] | None = None
+        if pkg_asset_names:
+            missing_resolved = [aname for aname in pkg_asset_names if aname not in resolved_by_name]
+            if missing_resolved:
+                raise Failure(
+                    f"{session.site} did not return resolved_assets for {', '.join(missing_resolved)}; run upload again."
+                )
+            pkg_resolved = [resolved_by_name[aname] for aname in pkg_asset_names]
+        patched = PatchedZip.open(item["path"], target_version, pkg_resolved, default_kind=default_kind)
+        if patched.patched:
+            extra_note = f", schema 4 + {len(pkg_resolved)} asset(s)" if pkg_resolved and patched.patched_assets else ""
+            status_note = f"patched -> {target_version}{extra_note}"
+        else:
+            status_note = f"already {target_version}"
         print(f"  Prepared {patched.name} ({human(patched.size)}, {status_note}).")
         pkg_payload.append({
             "target": item["target"],
@@ -1496,6 +2108,13 @@ def cmd_upload(session: Session, args):
     registered = session.json("PUT", f"{base}/builds/{build}/packages", {"packages": pkg_payload}, bearer=upload_token)
     part_size = int(registered.get("part_size") or part_size)
     missing = registered.get("missing") or []
+    missing_shas = {
+        str(m.get("sha256") if isinstance(m, dict) else m).lower()
+        for m in missing
+    }
+    for aname, ablob in local_asset_blobs.items():
+        if ablob.sha256 not in missing_shas:
+            print(f"  Asset pack {aname}: Reused ({human(ablob.size)}, 0 B uploaded).")
 
     # Step 3: Concurrent 16 MiB x 3 part uploads authenticated only by upload_token.
     site = session.site
@@ -1581,6 +2200,13 @@ def show_state(session: Session, state: dict):
     dev = state.get("dev") or "-"
     prev_part = f"   Previous stable: {prev}" if prev else ""
     print(f"Stable: {stable}{prev_part}   Dev: {dev}")
+    reusable_assets = [a for a in (state.get("latest_reusable_assets") or []) if isinstance(a, dict) and a.get("name")]
+    if reusable_assets:
+        summary = ", ".join(
+            f"{a['name']} ({a.get('mount') or '/'}, {human(int(a.get('size') or 0))})"
+            for a in reusable_assets
+        )
+        print(f"Shared assets: {summary}")
     if state.get("kind") != "github":
         github = state.get("github")
         if isinstance(github, dict) and github.get("repo"):
@@ -1636,6 +2262,7 @@ def cmd_status(session: Session, args):
 COMMANDS = {
     "login": cmd_login,
     "create": cmd_create,
+    "pack-assets": cmd_pack_assets,
     "upload": cmd_upload,
     "stable": cmd_stable,
     "status": cmd_status,
@@ -1658,9 +2285,16 @@ def parser():
     commands.add_parser("login", parents=[shared], help="authorize this computer in the browser")
     create = commands.add_parser("create", parents=[shared], help="create the hosted gizlet and write hosted into gizlet.toml")
     create.add_argument("slug", metavar="SLUG", help="its name under your handle: letters, digits, '.', '-', '_'")
-    upload = commands.add_parser("upload", parents=[shared], help="patch .gzl versions locally, upload a dev build, and wait for checks")
-    upload.add_argument("--dist", metavar="DIR", help="where the .gzl packages are (default: dist in the project)")
+    pack_assets = commands.add_parser("pack-assets", parents=[shared], help="build deterministic shared .gzla asset packs from [[assets]]")
+    pack_assets.add_argument("--out-dir", "--out", "--dist", dest="out_dir", metavar="DIR", help="where to write .gzla files (default: dist in the project)")
+    pack_assets.add_argument("--source-dir", "--src", dest="source_dir", metavar="DIR", help="source directory for a single pack (or parent directory containing <name>/ or <mount>/)")
+    pack_assets.add_argument("--source", "--map", dest="source", action="append", metavar="NAME=DIR", help="map asset pack NAME to source directory DIR (repeatable)")
+    pack_assets.add_argument("--name", action="append", metavar="NAME", help="pack only the named [[assets]] entry (repeatable)")
+    pack_assets.add_argument("--json", action="store_true", help="print built asset pack metadata as JSON")
+    upload = commands.add_parser("upload", parents=[shared], help="patch .gzl versions (and Schema 4 assets) locally, upload a dev build, and wait for checks")
+    upload.add_argument("--dist", metavar="DIR", help="where the .gzl and .gzla packages are (default: dist in the project)")
     upload.add_argument("--reuse-art", action="store_true", help="reuse store art from the previous ready release when available")
+    upload.add_argument("--reuse-assets", action="store_true", help="reuse shared .gzla asset packs from the previous ready release when available")
     stable = commands.add_parser("stable", parents=[shared], help="point the stable channel at a ready build (instant switch or rollback)")
     stable.add_argument("--tag", metavar="TAG", help="release tag to point stable at (e.g. v0.2.4-dev.53)")
     stable.add_argument("--build", type=int, metavar="N", help="build number to point stable at (default: latest ready dev build)")

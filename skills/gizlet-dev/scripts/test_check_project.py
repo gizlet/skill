@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for check-project.py, focused on Schema 3 runtimes and runner-based apps."""
 
+import hashlib
+import importlib.util
 import json
 import os
 import stat
@@ -9,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 import zlib
 from pathlib import Path
@@ -101,6 +104,37 @@ def write_gzl(root, name, manifest, extra_files=None):
         archive.writestr("manifest.json", json.dumps(manifest))
         for member, data in (extra_files or {}).items():
             archive.writestr(member, data)
+
+
+def write_gzla(root, name, asset_meta, files, *, checksums=None, symlinks=None):
+    dist = Path(root) / "dist"
+    dist.mkdir(exist_ok=True)
+    path = dist / name
+    meta_bytes = (json.dumps(asset_meta, indent=2) + "\n").encode("utf-8") if asset_meta is not None else None
+    if checksums is None and meta_bytes is not None:
+        entries = [("asset.json", hashlib.sha256(meta_bytes).hexdigest())]
+        for member, data in files.items():
+            if not member.endswith("/"):
+                entries.append((member, hashlib.sha256(data).hexdigest()))
+        entries.sort(key=lambda item: item[0])
+        checksums = "".join(f"{sha}  {member}\n" for member, sha in entries).encode("utf-8")
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        if meta_bytes is not None:
+            archive.writestr("asset.json", meta_bytes)
+        if checksums is not None:
+            archive.writestr("CHECKSUMS", checksums)
+        for member, data in files.items():
+            zi = zipfile.ZipInfo(member, date_time=(1980, 1, 1, 0, 0, 0))
+            zi.create_system = 3
+            zi.external_attr = (0o040755 if member.endswith("/") else 0o100644) << 16
+            archive.writestr(zi, data)
+        for member, target in (symlinks or {}).items():
+            zi = zipfile.ZipInfo(member, date_time=(1980, 1, 1, 0, 0, 0))
+            zi.create_system = 3
+            zi.external_attr = 0o120777 << 16
+            archive.writestr(zi, target.encode("utf-8"))
+    raw = path.read_bytes()
+    return path, len(raw), hashlib.sha256(raw).hexdigest()
 
 
 def run_check(root):
@@ -937,6 +971,437 @@ payload = "port.sqfs"
             self.assertEqual(code, 0, out)
             self.assertEqual(errors, [], out)
             self.assertEqual(warnings, [], out)
+
+
+class CheckProjectSchema4Tests(unittest.TestCase):
+    def _base_app_toml(self, extra_toml, top_extra=""):
+        return (
+            'id = "io.gizlet.sky"\n'
+            'name = "Sky Merchant"\n'
+            'version = "0.1.0"\n'
+            'kind = "app"\n'
+            'category = "game"\n'
+            + top_extra
+            + 'subcategories = ["rpg"]\n'
+            'description = "A multi-platform RPG sharing large art and audio assets across targets."\n'
+            'color = "#1d5b79"\n'
+            'runtime = 1\n'
+            'icon = "store/icon.png"\n'
+            'cover = "store/cover.png"\n'
+            'screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]\n\n'
+            '[descriptions]\n'
+            'zh-CN = "跨平台共享大素材包的角色扮演游戏。"\n\n'
+            '[about]\n'
+            'en = "store/about.en.md"\n'
+            'zh-CN = "store/about.zh-CN.md"\n\n'
+            '[[controls]]\n'
+            'button = "a"\n'
+            'action = "Interact"\n\n'
+            + extra_toml
+        )
+
+    def test_valid_schema4_multi_platform_with_nested_and_root_mounts(self):
+        toml = self._base_app_toml(
+            '[[assets]]\nname = "common"\nmount = "assets"\n\n'
+            '[[assets]]\nname = "hd"\nmount = "assets/hd"\n\n'
+            '[[assets]]\nname = "rootdata"\n\n'
+            '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/sky"\nassets = ["common", "rootdata"]\n\n'
+            '[[packages]]\ntarget = "wasm32-unknown-emscripten"\ntier = "full"\nentry = "index.html"\nassets = ["common", "hd"]\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            _, common_sz, common_sha = write_gzla(
+                tmp,
+                "io.gizlet.sky-assets-common.gzla",
+                {"schema": 1, "id": "io.gizlet.sky", "name": "common", "mount": "assets"},
+                {"sprite.png": b"PNGDATA", "music/theme.ogg": b"OGGDATA"},
+            )
+            _, hd_sz, hd_sha = write_gzla(
+                tmp,
+                "io.gizlet.sky-assets-hd.gzla",
+                {"schema": 1, "id": "io.gizlet.sky", "name": "hd", "mount": "assets/hd"},
+                {"hero_2x.png": b"HDPNG"},
+            )
+            # Omit `mount` in asset.json when mount == "" to confirm optional mount works.
+            _, root_sz, root_sha = write_gzla(
+                tmp,
+                "io.gizlet.sky-assets-rootdata.gzla",
+                {"schema": 1, "id": "io.gizlet.sky", "name": "rootdata"},
+                {"data.pak": b"PAKDATA"},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.sky-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 4,
+                    "kind": "app",
+                    "id": "io.gizlet.sky",
+                    "name": "Sky Merchant",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/sky",
+                    "assets": [
+                        {"name": "common", "mount": "assets", "size": common_sz, "sha256": common_sha},
+                        {"name": "rootdata", "mount": "", "size": root_sz, "sha256": root_sha},
+                    ],
+                },
+                {"bin/sky": b"\x7fELF\x00\x00"},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.sky-0.1.0-wasm32-unknown-emscripten-full.gzl",
+                {
+                    "schema": 4,
+                    "kind": "app",
+                    "id": "io.gizlet.sky",
+                    "name": "Sky Merchant",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "wasm32-unknown-emscripten",
+                    "tier": "full",
+                    "entry": "index.html",
+                    "assets": [
+                        {"name": "common", "mount": "assets", "size": common_sz, "sha256": common_sha},
+                        {"name": "hd", "mount": "assets/hd", "size": hd_sz, "sha256": hd_sha},
+                    ],
+                },
+                {"index.html": b"<!doctype html>"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+    def test_valid_schema4_runner_entry_in_gzla_and_service_assets(self):
+        runner_toml = self._base_app_toml(
+            '[[assets]]\nname = "roms"\nmount = "roms"\n\n'
+            '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\n'
+            'runner = "github.com/gizlet/runtime-retroarch"\nentry = "roms/game.nes"\nassets = ["roms"]\n',
+            top_extra='platform = "nes"\n',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, runner_toml)
+            _, rom_sz, rom_sha = write_gzla(
+                tmp,
+                "io.gizlet.sky-assets-roms.gzla",
+                {"schema": 1, "id": "io.gizlet.sky", "name": "roms", "mount": "roms"},
+                {"game.nes": b"NES\x1a\x00\x00"},
+            )
+            manifest = {
+                "schema": 4,
+                "kind": "app",
+                "platform": "nes",
+                "id": "io.gizlet.sky",
+                "name": "Sky Merchant",
+                "version": "0.1.0",
+                "runtime": 1,
+                "target": "aarch64-unknown-linux-gnu",
+                "tier": "lite",
+                "runner": "github.com/gizlet/runtime-retroarch",
+                "entry": "roms/game.nes",
+                "assets": [{"name": "roms", "mount": "roms", "size": rom_sz, "sha256": rom_sha}],
+            }
+            write_gzl(tmp, "io.gizlet.sky-0.1.0-aarch64-unknown-linux-gnu-lite.gzl", manifest, {})
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+            # Removing the entry file from .gzla must report missing entry.
+            _, rom_sz2, rom_sha2 = write_gzla(
+                tmp,
+                "io.gizlet.sky-assets-roms.gzla",
+                {"schema": 1, "id": "io.gizlet.sky", "name": "roms", "mount": "roms"},
+                {"other.nes": b"NES\x1a\x00\x00"},
+            )
+            manifest["assets"][0].update({"size": rom_sz2, "sha256": rom_sha2})
+            write_gzl(tmp, "io.gizlet.sky-0.1.0-aarch64-unknown-linux-gnu-lite.gzl", manifest, {})
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            self.assertIn('missing entry file "roms/game.nes"', "\n".join(errors), out)
+
+        svc_toml = (
+            'id = "io.gizlet.media-svc"\nname = "Media Service"\nversion = "1.0.0"\n'
+            'kind = "service"\nsubcategories = ["server"]\n'
+            'description = "A background media processing service using a shared model asset pack."\n'
+            'color = "#224466"\nicon = "store/icon.png"\n\n'
+            '[descriptions]\nzh-CN = "使用共享模型资源包的后台服务。"\n\n'
+            '[[assets]]\nname = "models"\nmount = "models"\n\n'
+            '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\n'
+            'entry = "bin/svc"\nsettings = "bin/svc-settings"\nassets = ["models"]\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, svc_toml)
+            _, m_sz, m_sha = write_gzla(
+                tmp,
+                "io.gizlet.media-svc-assets-models.gzla",
+                {"schema": 1, "id": "io.gizlet.media-svc", "name": "models", "mount": "models"},
+                {"weights.bin": b"MODEL"},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.media-svc-1.0.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 4,
+                    "kind": "service",
+                    "id": "io.gizlet.media-svc",
+                    "name": "Media Service",
+                    "version": "1.0.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/svc",
+                    "settings": "bin/svc-settings",
+                    "assets": [{"name": "models", "mount": "models", "size": m_sz, "sha256": m_sha}],
+                },
+                {"bin/svc": b"\x7fELF", "bin/svc-settings": b"\x7fELF"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+    def test_reject_invalid_toml_assets_rules(self):
+        # 1) Runtime cannot declare [[assets]] or packages[].assets.
+        rt_toml = (
+            'id = "io.gizlet.rt-bad"\nname = "Bad RT"\nversion = "0.1.0"\nkind = "runtime"\n'
+            'description = "Runtime trying to declare split assets."\ncolor = "#224466"\nruntime = 1\n\n'
+            '[[assets]]\nname = "common"\nmount = "assets"\n\n'
+            '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nrootfs = "runtime.sqfs"\nassets = ["common"]\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, rt_toml, dev_sh="#!/bin/sh\n# build test package\n", with_art=False)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn("a runtime cannot declare [[assets]]", joined, out)
+            self.assertIn("packages[0].assets is not allowed for runtimes", joined, out)
+
+        # 2) Unknown field (`files`), bad name, duplicate name, bad mount (.gizlet / .. / leading /), orphan, unknown & duplicate refs.
+        bad_toml = self._base_app_toml(
+            '[[assets]]\nname = "common"\nmount = "assets"\nfiles = ["assets/*"]\n\n'
+            '[[assets]]\nname = "common"\nmount = "assets2"\n\n'
+            '[[assets]]\nname = "BadName"\nmount = "/abs"\n\n'
+            '[[assets]]\nname = "reserved"\nmount = ".gizlet/sub"\n\n'
+            '[[assets]]\nname = "orphan"\nmount = "unused"\n\n'
+            '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/sky"\n'
+            'assets = ["common", "common", "ghost"]\n\n'
+            '[[packages]]\ntarget = "wasm32-unknown-emscripten"\ntier = "full"\nentry = "index.html"\n'
+            'assets = ["reserved"]\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, bad_toml)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            for snippet in (
+                "assets[0] has unknown field(s): files",
+                'assets[1].name "common" is listed twice',
+                "assets[2].name must match",
+                'assets[3].mount ".gizlet/sub"',
+                'packages[0].assets lists "common" twice',
+                'packages[0].assets[2] "ghost" is not declared in [[assets]]',
+                '[[assets]] "orphan" is not referenced by any [[packages]] entry',
+            ):
+                self.assertIn(snippet, joined, out)
+
+        # 3) More than 8 [[assets]].
+        nine_assets = "".join(f'[[assets]]\nname = "p{i}"\nmount = "m{i}"\n\n' for i in range(9))
+        nine_toml = self._base_app_toml(
+            nine_assets
+            + '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/sky"\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, nine_toml)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            self.assertIn("at most 8 asset packs", "\n".join(errors), out)
+
+    def test_reject_invalid_gzla_contents_and_schema4_collisions(self):
+        toml = self._base_app_toml(
+            '[[assets]]\nname = "common"\nmount = "assets"\n\n'
+            '[[assets]]\nname = "hd"\nmount = "assets/hd"\n\n'
+            '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/sky"\nassets = ["common", "hd"]\n\n'
+            '[[packages]]\ntarget = "wasm32-unknown-emscripten"\ntier = "full"\nentry = "index.html"\nassets = ["common"]\n'
+        )
+        # 1) Bad asset.json (version/target/tier), forbidden manifest.json & .gizlet/, symlink, bad CHECKSUMS, wrong filename.
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            write_gzla(
+                tmp,
+                "io.gizlet.sky-asset-common.gzla",
+                {"schema": 1, "id": "io.gizlet.sky", "name": "common", "mount": "assets", "version": "0.1.0", "target": "x", "tier": "lite"},
+                {"manifest.json": b"{}", ".gizlet/x": b"1", "ok.dat": b"abc"},
+                checksums=b"0" * 64 + b"  asset.json\n",
+                symlinks={"link.dat": "ok.dat"},
+            )
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            for snippet in (
+                "must not contain version",
+                "must not contain target",
+                "must not contain tier",
+                "contains forbidden manifest.json",
+                "writes to reserved .gizlet/ directory",
+                "has a symbolic link",
+                "should be named io.gizlet.sky-assets-common.gzla",
+                "CHECKSUMS is missing",
+            ):
+                self.assertIn(snippet, joined, out)
+
+        # 2) Tampered CHECKSUMS digest.
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            meta = {"schema": 1, "id": "io.gizlet.sky", "name": "common", "mount": "assets"}
+            bad_sums = (
+                f"{'a' * 64}  asset.json\n"
+                f"{'b' * 64}  ok.dat\n"
+            ).encode("utf-8")
+            write_gzla(tmp, "io.gizlet.sky-assets-common.gzla", meta, {"ok.dat": b"real"}, checksums=bad_sums)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            self.assertIn("does not match archive bytes", "\n".join(errors), out)
+
+        # 3) Cross-package path collisions (case collision with .gzl, collision between .gzla packs, file-vs-dir ancestor collision, hash mismatch, schema != 4, entry missing from .gzl).
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            _, c_sz, c_sha = write_gzla(
+                tmp,
+                "io.gizlet.sky-assets-common.gzla",
+                {"schema": 1, "id": "io.gizlet.sky", "name": "common", "mount": "assets"},
+                {"HERO.PNG": b"1", "hd/dup.png": b"2", "fileanc/child.bin": b"3", "diranc": b"4"},
+            )
+            _, h_sz, h_sha = write_gzla(
+                tmp,
+                "io.gizlet.sky-assets-hd.gzla",
+                {"schema": 1, "id": "io.gizlet.sky", "name": "hd", "mount": "assets/hd"},
+                {"dup.png": b"2b"},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.sky-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 4,
+                    "kind": "app",
+                    "id": "io.gizlet.sky",
+                    "name": "Sky Merchant",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/sky",
+                    "assets": [
+                        {"name": "common", "mount": "assets", "size": c_sz, "sha256": c_sha},
+                        {"name": "hd", "mount": "assets/hd", "size": h_sz, "sha256": "0" * 64},
+                    ],
+                },
+                {"assets/hero.png": b"clash", "assets/fileanc": b"file", "assets/diranc/sub.txt": b"sub"},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.sky-0.1.0-wasm32-unknown-emscripten-full.gzl",
+                {
+                    "schema": 3,
+                    "kind": "app",
+                    "id": "io.gizlet.sky",
+                    "name": "Sky Merchant",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "wasm32-unknown-emscripten",
+                    "tier": "full",
+                    "entry": "index.html",
+                },
+                {},
+            )
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            for snippet in (
+                'size/sha256 does not match dist/io.gizlet.sky-assets-hd.gzla',
+                'path "assets/HERO.PNG" from dist/io.gizlet.sky-assets-common.gzla collides with',
+                'path "assets/hd/dup.png" from dist/io.gizlet.sky-assets-hd.gzla collides with dist/io.gizlet.sky-assets-common.gzla',
+                'path "assets/fileanc/child.bin" from dist/io.gizlet.sky-assets-common.gzla collides with file "assets/fileanc"',
+                'file "assets/diranc" from dist/io.gizlet.sky-assets-common.gzla collides with a directory at the same path',
+                'missing entry file "bin/sky"',
+                'packages with [[assets]] must use schema 4',
+            ):
+                self.assertIn(snippet, joined, out)
+
+    def test_reject_combined_limits_via_module(self):
+        spec = importlib.util.spec_from_file_location("check_project_mod", SCRIPT)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        toml = self._base_app_toml(
+            '[[assets]]\nname = "common"\nmount = "assets"\n\n'
+            '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/sky"\nassets = ["common"]\n\n'
+            '[[packages]]\ntarget = "wasm32-unknown-emscripten"\ntier = "full"\nentry = "index.html"\nassets = ["common"]\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml)
+            _, c_sz, c_sha = write_gzla(
+                tmp,
+                "io.gizlet.sky-assets-common.gzla",
+                {"schema": 1, "id": "io.gizlet.sky", "name": "common", "mount": "assets"},
+                {"a.bin": b"A" * 1000, "b.bin": b"B" * 1000, "c.bin": b"C" * 1000},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.sky-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 4,
+                    "kind": "app",
+                    "id": "io.gizlet.sky",
+                    "name": "Sky Merchant",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/sky",
+                    "assets": [{"name": "common", "mount": "assets", "size": c_sz, "sha256": c_sha}],
+                },
+                {"bin/sky": b"\x7fELF" * 200},
+            )
+            write_gzl(
+                tmp,
+                "io.gizlet.sky-0.1.0-wasm32-unknown-emscripten-full.gzl",
+                {
+                    "schema": 4,
+                    "kind": "app",
+                    "id": "io.gizlet.sky",
+                    "name": "Sky Merchant",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "wasm32-unknown-emscripten",
+                    "tier": "full",
+                    "entry": "index.html",
+                    "assets": [{"name": "common", "mount": "assets", "size": c_sz, "sha256": c_sha}],
+                },
+                {"index.html": b"<!doctype html>" * 100},
+            )
+            with (
+                mock.patch.object(mod, "MAX_ENTRIES", 6),
+                mock.patch.object(mod, "MAX_UNPACKED", 3500),
+                mock.patch.object(mod, "MAX_PACKAGE_BYTES", 100),
+                mock.patch.object(mod, "MAX_WEB_PACKAGE", 500),
+            ):
+                mod.findings.clear()
+                parsed = mod.check_manifest(Path(tmp))
+                self.assertIsNotNone(parsed)
+                msgs = "\n".join(msg for lvl, _, msg in mod.findings if lvl == "error")
+                for snippet in (
+                    "larger than 2 GiB",
+                    "larger than 512 MiB, the limit for a web asset pack",
+                    "has more than 6 files",
+                    "unpacks to more than 4 GiB",
+                    "larger than 512 MiB, the limit for a web package",
+                    "unpacks to more than 512 MiB, the limit for a web package",
+                ):
+                    self.assertIn(snippet, msgs, msgs)
 
 
 if __name__ == "__main__":
