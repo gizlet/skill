@@ -1772,18 +1772,21 @@ class CheckProjectSchema5Tests(unittest.TestCase):
             ):
                 self.assertIn(snippet, joined, out)
 
-        # Also check > 4 detect rules and bad checks primitives directly.
+        # Also check > 4 detect rules and hosted kind = "file" rejection (requires download = false).
         five_rules = self._base_app_toml(
             '[[assets]]\nname = "rom"\nmount = "rom/g.gba"\nkind = "file"\ndownload = false\n'
             + "".join('[[assets.detect]]\nextensions = [".gba"]\n' for _ in range(5))
-            + '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nrunner = "github.com/gizlet/runtime-rag"\nentry = "rom/g.gba"\nassets = ["rom"]\n',
+            + '[[assets]]\nname = "hostedfile"\nmount = "rom/h.gba"\nkind = "file"\n\n'
+            + '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nrunner = "github.com/gizlet/runtime-rag"\nentry = "rom/g.gba"\nassets = ["rom", "hostedfile"]\n',
             top_extra='platform = "gba"\n',
         )
         with tempfile.TemporaryDirectory() as tmp:
             init_project(tmp, five_rules)
             code, errors, _, out = run_check(tmp)
             self.assertEqual(code, 1, out)
-            self.assertIn("assets[0].detect must be a list of at most 4 rules", "\n".join(errors), out)
+            joined = "\n".join(errors)
+            self.assertIn("assets[0].detect must be a list of at most 4 rules", joined, out)
+            self.assertIn('assets[1]: kind = "file" requires download = false', joined, out)
 
     def test_reject_gzla_and_size_sha256_on_download_false_and_mount_collision(self):
         toml = self._base_app_toml(

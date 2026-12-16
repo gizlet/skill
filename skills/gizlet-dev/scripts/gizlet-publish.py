@@ -483,6 +483,7 @@ class PatchedZip:
         resolved_assets: list[dict] | None = None,
         *,
         default_kind: str = "app",
+        merge_hosted_only: bool = False,
     ) -> "PatchedZip":
         name = path.name
         with path.open("rb") as f:
@@ -611,36 +612,32 @@ class PatchedZip:
             target_schema: int | None = None
             normalized_assets: list[dict] | None = None
             if resolved_assets:
-                existing_assets = manifest.get("assets") if isinstance(manifest.get("assets"), list) else None
-                resolved_by_name = {str(a["name"]): a for a in resolved_assets if isinstance(a, dict) and a.get("name")}
-                is_partial_hosted_update = (
-                    not isinstance(manifest.get("schema"), bool)
-                    and manifest.get("schema") == 5
-                    and existing_assets is not None
-                    and len(existing_assets) > len(resolved_assets)
-                    and all(
-                        a.get("download", True) is not False
-                        and any(
+                if merge_hosted_only:
+                    existing_assets = manifest.get("assets") if isinstance(manifest.get("assets"), list) else None
+                    if isinstance(manifest.get("schema"), bool) or manifest.get("schema") != 5 or existing_assets is None:
+                        raise Failure(f"{name}: merge_hosted_only requires an existing schema 5 manifest with assets")
+                    resolved_by_name = {str(a["name"]): a for a in resolved_assets if isinstance(a, dict) and a.get("name")}
+                    for a in resolved_assets:
+                        if a.get("download") is False:
+                            raise Failure(f"{name}: merge_hosted_only cannot include non-hosted asset {a.get('name')!r}")
+                        if not any(
                             isinstance(e, dict) and e.get("name") == a.get("name") and e.get("download", True) is not False
                             for e in existing_assets
-                        )
-                        for a in resolved_assets
-                    )
-                    and all(
-                        isinstance(e, dict) and (e.get("name") in resolved_by_name or e.get("download") is False)
-                        for e in existing_assets
-                    )
-                )
-                if is_partial_hosted_update and existing_assets is not None:
+                        ):
+                            raise Failure(
+                                f"{name}: merge_hosted_only asset {a.get('name')!r} does not match an existing hosted slot"
+                            )
                     target_schema = 5
                     normalized_assets = []
                     for existing in existing_assets:
-                        upd = resolved_by_name.get(existing.get("name"))
+                        upd = resolved_by_name.get(existing.get("name")) if isinstance(existing, dict) else None
                         if upd is None:
                             normalized_assets.append(existing)
                         else:
                             normalized_assets.append(_format_manifest_asset({**existing, **upd, "download": True}, 5))
                 else:
+                    # Authoritative replacement: resolved_assets from POST .../builds is the complete slot list.
+                    # Automatically downgrades schema 5 -> 4 when only plain Schema 4 slots remain.
                     target_schema = 5 if any(asset_detect.asset_uses_schema5(a) for a in resolved_assets) else 4
                     normalized_assets = [_format_manifest_asset(a, target_schema) for a in resolved_assets]
 

@@ -944,11 +944,29 @@ class Schema5PatchedZipAndPackTests(unittest.TestCase):
             self.assertFalse(noop.patched_assets)
             self.assertEqual(noop.sha256, patched.sha256)
 
-            # Partial hosted update preserves download=false slot intact while updating hosted DLC hash.
-            partial = MOD.PatchedZip.open(
+            # Authoritative replacement by default: dropping the download=false slot and leaving only
+            # plain Schema 4 slots removes the deleted slot and auto-downgrades schema 5 -> 4.
+            downgraded = MOD.PatchedZip.open(
                 p2,
                 "0.1.0-dev.13",
+                [{"name": "zh-patch", "mount": "patches/zh", "size": 8192, "sha256": "f" * 64}],
+            )
+            self.assertTrue(downgraded.patched)
+            self.assertEqual(downgraded.target_schema, 4)
+            with zipfile.ZipFile(io.BytesIO(downgraded.read_range(0, downgraded.size))) as z:
+                m_down = json.loads(z.read("manifest.json").decode("utf-8"))
+                self.assertEqual(m_down["schema"], 4)
+                self.assertEqual(
+                    m_down["assets"],
+                    [{"name": "zh-patch", "mount": "patches/zh", "size": 8192, "sha256": "f" * 64}],
+                )
+
+            # Explicit opt-in merge_hosted_only=True preserves download=false slot intact while updating hosted DLC hash.
+            partial = MOD.PatchedZip.open(
+                p2,
+                "0.1.0-dev.14",
                 [{"name": "zh-patch", "mount": "patches/zh", "download": True, "size": 8192, "sha256": "f" * 64}],
+                merge_hosted_only=True,
             )
             self.assertTrue(partial.patched)
             self.assertEqual(partial.target_schema, 5)
@@ -962,6 +980,15 @@ class Schema5PatchedZipAndPackTests(unittest.TestCase):
                 self.assertEqual(m2["assets"][1]["sha256"], "f" * 64)
                 self.assertEqual(m2["assets"][1]["size"], 8192)
                 self.assertFalse(m2["assets"][1]["required"])
+
+            # merge_hosted_only=True rejects non-hosted or unknown slot names.
+            with self.assertRaises(MOD.Failure):
+                MOD.PatchedZip.open(
+                    p2,
+                    "0.1.0-dev.15",
+                    [{"name": "gamedata", "mount": "", "download": False}],
+                    merge_hosted_only=True,
+                )
 
     def test_pack_assets_skips_download_false_and_packs_optional_dlc(self):
         with tempfile.TemporaryDirectory() as tmp:

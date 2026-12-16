@@ -539,10 +539,12 @@ def validate_declared_assets(spec: dict, kind: str) -> tuple[dict[str, dict], li
                 asset_kind = kval
 
         download = True
+        download_valid = True
         if "download" in entry:
             dval = entry["download"]
             if not isinstance(dval, bool):
                 errors.append(f"{where}.download must be true or false.")
+                download_valid = False
             else:
                 download = dval
 
@@ -565,6 +567,10 @@ def validate_declared_assets(spec: dict, kind: str) -> tuple[dict[str, dict], li
                 mount = mval
         if mount_valid and asset_kind == "file" and mount == "":
             errors.append(f'{where}.mount must be a non-empty relative path when kind = "file".')
+        if download_valid and asset_kind == "file" and download:
+            errors.append(
+                f'{where}: kind = "file" requires download = false (hosted .gzla packs are directory archives; use kind = "dir" for hosted files).'
+            )
 
         title = None
         if "title" in entry:

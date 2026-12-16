@@ -1134,6 +1134,13 @@ def check_background(root, spec, declared_assets=None):
                                 f'{shown} manifest.json assets[{idx}] ("{exp_name}") has download = false and must not include size or sha256.',
                                 SPLIT_ASSETS,
                             )
+                        if got_kind == "file" and got_download is True:
+                            report(
+                                "error",
+                                "assets",
+                                f'{shown} manifest.json assets[{idx}] ("{exp_name}") has kind = "file", which requires download = false.',
+                                SPLIT_ASSETS,
+                            )
 
                         titles_match = isinstance(got_titles, dict) and asset_detect.canonical_json(got_titles) == asset_detect.canonical_json(exp_titles)
                         detect_match = asset_detect.canonical_json(asset_detect.normalize_detect_rules(got_detect)) == asset_detect.canonical_json(asset_detect.normalize_detect_rules(exp_detect))
