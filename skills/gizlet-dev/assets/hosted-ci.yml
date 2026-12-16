@@ -70,7 +70,9 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gizlet-packages-gizlet-os
-          path: dist/*.gzl
+          path: |
+            dist/*.gzl
+            dist/*.gzla
           if-no-files-found: error
           overwrite: true
 
@@ -101,6 +103,10 @@ jobs:
 
   # Optional Windows and macOS package jobs live in references/desktop-packages.md#ci;
   # add them and include them in packages.needs only when shipping desktop packages.
+  # For projects declaring [[assets]] (Schema 4), pack each shared .gzla once (for example in a
+  # dedicated package-assets job before platform jobs, or inside the primary package job) and let
+  # the packages job collect both dist/*.gzl and dist/*.gzla; hosted-build.yml deduplicates unchanged
+  # .gzla blobs automatically.
   packages:
     name: Collect packages
     needs: [package, package-web]
@@ -116,7 +122,9 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gizlet-packages
-          path: dist/*.gzl
+          path: |
+            dist/*.gzl
+            dist/*.gzla
           if-no-files-found: error
           overwrite: true
 

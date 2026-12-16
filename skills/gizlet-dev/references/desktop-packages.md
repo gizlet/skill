@@ -29,9 +29,107 @@ Desktop builds leave out the `gizlet-os` feature, so `raylib-sys` builds a deskt
 
 Desktop packages are not validated for Flutter. A Flutter macOS `.app` contains symbolic links, which a `.gzl` cannot hold, and a Windows build needs its DLLs beside the executable. Ship the Gizlet OS package (and a web package where applicable) until a Flutter desktop package has been installed and run through the Launchers.
 
+## Shared asset packs
+
+When a single app or service ships for multiple platforms (such as Gizlet OS, web, macOS, and Windows) or multiple tiers (`lite` and `full`) with large shared game art, audio, levels, or models, split those shared files into content-addressed `.gzla` asset packs (**Schema 4**) instead of duplicating them inside every platform `.gzl`. Single-package `.gzl` (Schema 1/2/3) remains the default for small or single-platform projects.
+
+| Mechanism | Scope | Format | When to use |
+| --- | --- | --- | --- |
+| `kind = "runtime"` ([shared runtimes](runtimes.md)) | Shared **across different gizlets** | Single-platform SquashFS `rootfs` (`schema: 3`) | Reusable engines, emulators, language runtimes, and compatibility layers (`runtime-pm`, `runtime-bunjs`, `runtime-godot4`, ...) |
+| `[[assets]]` + `.gzla` (this section) | Shared **within one gizlet** across its own targets or tiers | Content-addressed ZIP archive (`schema: 4` `.gzl` + Schema 1 `.gzla`) | One app or service's own art, audio, maps, shaders, or model data shared across Gizlet OS, web, macOS, and Windows (or `lite` / `full`) |
+
+At install time, Gizlet OS, macOS, Windows, `gizlet-card` v0.5.0+, and the browser `/play/` server mount each `.gzla` under its `mount` path inside the app's install directory, producing the exact same on-disk layout as a single-package `.gzl` with zero game code changes. On code-only updates, unchanged `.gzla` packs upload 0 B (via `reuse: true` or SHA-256 deduplication) and reuse local files on devices via hard links or `clonefile`.
+
+### Declaring `[[assets]]` in `gizlet.toml`
+
+Declare up to 8 top-level `[[assets]]` tables (only for `kind = "app"` and `kind = "service"`; forbidden for `kind = "runtime"`) and reference them by name from each `[[packages]]` entry:
+
+```toml
+[[assets]]
+name = "common"
+mount = "assets"
+
+[[assets]]
+name = "hd"
+mount = "assets/hd"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/sky-merchant"
+assets = ["common"]
+
+[[packages]]
+target = "wasm32-unknown-emscripten"
+tier = "full"
+entry = "index.html"
+assets = ["common"]
+
+[[packages]]
+target = "aarch64-apple-darwin"
+tier = "full"
+entry = "bin/sky-merchant"
+assets = ["common", "hd"]
+```
+
+- `[[assets]]` accepts only `name` and optional `mount` (unknown keys such as `files` are rejected).
+- `name` matches `^[a-z0-9][a-z0-9._-]{0,31}$` and is unique within `gizlet.toml`.
+- `mount` defaults to `""` (app root) or is a canonical relative POSIX directory path outside `.gizlet/` (no leading or trailing `/`, no `.` or `..`, no backslashes or control characters). Nested mounts across packs (such as `"assets"` and `"assets/hd"`) are valid as long as no mounted paths collide.
+- Every declared `[[assets]]` pack must be referenced by at least one `[[packages]]` entry, and a package's `assets` list cannot contain duplicates.
+
+### Building `.gzla` and Schema 4 `.gzl` packages
+
+Each shared asset pack is named `<id>-assets-<name>.gzla` (version- and target-independent) and contains:
+
+- Root `asset.json` (Schema 1): `{"schema": 1, "id": "<app-id>", "name": "<name>", "mount": "<mount>"}` (`mount` is optional and defaults to `""`). It **must not** contain `version`, `target`, or `tier`, so unchanged assets stay byte-identical across releases and platforms.
+- Root `CHECKSUMS`: sorted `<64-hex-sha256>  <path>` lines with LF endings covering `asset.json` and every regular file in the archive.
+- Content files only: no `manifest.json` anywhere, no `.gizlet/` directory, no symlinks, no special files, no setuid/setgid bits, no encryption, and no ZIP64.
+
+Build deterministic `.gzla` archives (fixed `1980-01-01 00:00:00` timestamps, normalized `0644` permissions, sorted entries) with [gizlet-publish.py](../scripts/gizlet-publish.py):
+
+```sh
+python3 path/to/gizlet-publish.py pack-assets --json
+# Custom source directories or root mounts (mount = ""):
+python3 path/to/gizlet-publish.py pack-assets --source common=build/common --source hd=build/hd --json
+```
+
+`--json` prints `[{"name", "mount", "file", "size", "sha256"}]` so your packaging script can embed the exact `assets` array into each referencing `.gzl`'s `manifest.json` under `"schema": 4` (with explicit `"kind": "app"` or `"service"`):
+
+```json
+{
+  "schema": 4,
+  "kind": "app",
+  "id": "io.gizlet.sky-merchant",
+  "name": "Sky Merchant",
+  "version": "0.1.0",
+  "runtime": 1,
+  "target": "aarch64-unknown-linux-gnu",
+  "tier": "lite",
+  "entry": "bin/sky-merchant",
+  "assets": [
+    {
+      "name": "common",
+      "mount": "assets",
+      "size": 131596288,
+      "sha256": "a3f190c42e8b1f0d7a95c0137e4a6d8b41c2e7f9045a11c08d6b2f7e43129e02"
+    }
+  ]
+}
+```
+
+Schema 4 is a strict superset of Schema 3 and can combine with `platform`, `runner`, `runtimes`, `args`, `payload`, `rootfs`, `background`, and `capabilities`.
+
+### Limits, placement, and web sharing rules
+
+- **Limits**: a single `.gzla` is at most 2 GiB (512 MiB when referenced by a `wasm32-unknown-emscripten` package); `.gzl` plus its mounted `.gzla` packs must stay within 4 GiB unpacked and 20,000 total entries; a web package plus its mounted `.gzla` packs must stay within 512 MiB compressed and 512 MiB unpacked.
+- **Disjoint paths**: every entry in `.gzl` and every mounted `<mount>/<path>` from its `.gzla` packs must be disjoint (case-insensitive / NFC) with no file-versus-directory ancestor collisions.
+- **What stays in `.gzl`**: native binary `entry` executables, `rootfs`, `payload` SquashFS images, service `settings` binaries, and web `entry` HTML pages must stay inside `.gzl`. Only a runner-backed app without `payload` may place its script/ROM/data `entry` inside a mounted `.gzla`.
+- **Emscripten web target**: to share `common.gzla` with native targets, fetch files at runtime (for example `fetch("assets/...")` or a preloader into MEMFS) instead of linking an Emscripten `--preload-file` `index.data`. If `--preload-file` is unavoidable, declare a separate `[[assets]] name = "web-data"` pack for `wasm32-unknown-emscripten` while native targets still share `common`.
+- **Verification**: run [check-project.py](../scripts/check-project.py) after packaging to verify `[[assets]]`, `.gzla` `asset.json`/`CHECKSUMS`, Schema 4 hashes, path disjointness, and combined size/entry limits.
+
 ## CI
 
-The [Store CI template](../assets/store-ci.yml) and [hosted CI template](../assets/hosted-ci.yml) include the default jobs: `package` for Gizlet OS (`ubuntu-24.04-arm`) and `package-web` for the gizlet.io browser player (`ubuntu-24.04`). Each job uploads its packages as `gizlet-packages-PLATFORM`. A `packages` collect job downloads them and uploads one `gizlet-packages` artifact with `overwrite: true`, so rerunning the whole workflow can replace it, and the shared release or upload job publishes them together. A release therefore waits until every configured platform packages. Remove `package-web` for a service or an app that cannot run in a browser.
+The [Store CI template](../assets/store-ci.yml) and [hosted CI template](../assets/hosted-ci.yml) include the default jobs: `package` for Gizlet OS (`ubuntu-24.04-arm`) and `package-web` for the gizlet.io browser player (`ubuntu-24.04`). Each job uploads its packages as `gizlet-packages-PLATFORM`. A `packages` collect job downloads them and uploads one `gizlet-packages` artifact (containing both `dist/*.gzl` and any `dist/*.gzla`) with `overwrite: true`, so rerunning the whole workflow can replace it, and the shared release or upload job publishes them together. For projects with `[[assets]]`, pack each shared `.gzla` once — either in a dedicated `package-assets` job before the platform jobs (downloading the `.gzla` or its `--json` metadata into each platform job so every `.gzl` stamps the exact Schema 4 hashes) or inside the primary `package` job — so every target references the identical `.gzla` SHA-256. A release therefore waits until every configured platform packages. Remove `package-web` for a service or an app that cannot run in a browser.
 
 When an app opts in to Windows or macOS `.gzl` packages, add the optional job(s) below to `.github/workflows/store-ci.yml` (or `hosted-ci.yml`, omitting the `version@latest` step there) and list them in `packages.needs`. In a repository whose pull requests are checked from comments, add the same jobs to that workflow and include each one in the check's result. Those checks run the workflow from `main`, so [test the changed workflow on its branch](migration.md#test-a-changed-workflow-before-merging) before merging.
 
