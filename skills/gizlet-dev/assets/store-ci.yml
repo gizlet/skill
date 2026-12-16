@@ -105,10 +105,11 @@ jobs:
 
   # Optional Windows and macOS package jobs live in references/desktop-packages.md#ci;
   # add them and include them in packages.needs only when shipping desktop packages.
-  # For projects declaring [[assets]] (Schema 4), pack each shared .gzla once (for example in a
-  # dedicated package-assets job before platform jobs, or inside the primary package job) and let
-  # the packages job collect both dist/*.gzl and dist/*.gzla; store-channels.yml uploads each .gzla
-  # once to the GitHub Release and validates cross-package consistency.
+  # For projects declaring [[assets]] (Schema 4/5), pack each hosted (download = true) .gzla once
+  # (for example in a dedicated package-assets job before platform jobs, or inside the primary
+  # package job) and let the packages job collect dist/*.gzl and any dist/*.gzla; store-channels.yml
+  # validates Schema 4/5 consistency and uploads each hosted .gzla once (download = false slots never
+  # produce a .gzla).
   packages:
     name: Collect packages
     needs: [package, package-web]
