@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::mpsc;
+use std::time::Duration;
 
 const COLUMNS: usize = 4;
 const HINTS: &str = "A Play   Y Details   X Store   Start Settings   Select System home";
@@ -54,10 +55,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut focus = last.and_then(|id| apps.iter().position(|app| app["id"] == id.as_str())).unwrap_or(0);
     let mut status = host.call("status.get", json!({})).unwrap_or(Value::Null);
     let other_audio = OtherAudio::start();
-    // The Store answers off the drawing thread.
+    // The Store answers off the drawing thread, asked again until it does: at boot the launcher
+    // starts before Wi-Fi has connected.
     let (picks_tx, picks_rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = picks_tx.send(store::picks(4));
+        let mut wait = Duration::from_secs(3);
+        loop {
+            if let Ok(found) = store::picks(4) {
+                let _ = picks_tx.send(found);
+                return;
+            }
+            std::thread::sleep(wait);
+            wait = (wait * 2).min(Duration::from_secs(60));
+        }
     });
     let mut picks: Vec<Pick> = Vec::new();
 
@@ -85,7 +95,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _ => {}
             }
         }
-        if let Ok(Ok(found)) = picks_rx.try_recv() {
+        if let Ok(found) = picks_rx.try_recv() {
             picks = found;
         }
         let frame = input.read(unsafe { rl::GetTime() });
