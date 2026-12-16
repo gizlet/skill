@@ -1,0 +1,21 @@
+name: Launcher sample
+on:
+  push:
+    paths:
+      - skills/gizlet-dev/assets/launcher-sample/**
+      - .github/workflows/launcher-sample.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: skills/gizlet-dev/assets/launcher-sample
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --lib
+      - run: cargo build --locked --release

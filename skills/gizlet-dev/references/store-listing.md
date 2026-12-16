@@ -15,6 +15,7 @@ The listing is the first thing players see, on screens from the handheld's 640×
 | `about` | The long description on the gizlet page. |
 | `controls` | The gizlet page and the handheld Store's detail view. |
 | `background` | A **Background audio** badge on the gizlet page, for an app that keeps playing after the player goes home. See [Background audio](background-audio.md). |
+| `permissions` | A **Permissions** card on the gizlet page, listing what the app may ask of Gizlet OS once a profile grants it, before anyone installs it. A home screen also takes the `launcher` subcategory. See [Custom launchers](custom-launchers.md). |
 
 ## Classification
 

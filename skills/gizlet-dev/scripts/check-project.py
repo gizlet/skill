@@ -41,6 +41,8 @@ HOSTED_VERSIONS = f"{RELEASE_LOCAL}#versions"
 MOVE = f"{MIGRATION}#move-to-release-channels"
 ASSETS = "references/cc0-assets.md"
 BACKGROUND = "references/background-audio.md"
+LAUNCHERS = "references/custom-launchers.md"
+PERMISSIONS_DOC = f"{LAUNCHERS}#permissions"
 RUNTIMES = "references/runtimes.md"
 SPLIT_ASSETS = f"{DESKTOP}#shared-asset-packs"
 SPEC = "https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md"
@@ -94,6 +96,8 @@ SPECIAL_MODES = {
 SQUASHFS_MAGIC = b"hsqs"
 BUTTONS = ("dpad", "a", "b", "x", "y", "l", "r", "start", "select")
 BACKGROUNDS = ("audio",)
+# What an app may ask of Gizlet OS once a profile grants it (references/custom-launchers.md).
+PERMISSIONS = ("apps.read", "apps.launch", "status.read", "system.open", "device.control", "fs.external", "saves.manage", "packages.manage")
 TIERS = ("lite", "full")
 LANGUAGES = ("zh-CN",)
 DESKTOP_TARGETS = {
@@ -978,6 +982,62 @@ def check_dist_asset_packs(root, spec, declared_assets):
     return checked
 
 
+def newest_manifests(root, spec):
+    """The manifest.json of the newest `dist/*.gzl` of each target and tier, as gizlet-publish.py upload picks them."""
+    newest = {}
+    for path in sorted((root / "dist").glob("*.gzl")):
+        try:
+            with zipfile.ZipFile(path) as archive:
+                manifest = json.loads(archive.read("manifest.json"))
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            continue
+        if not isinstance(manifest, dict) or manifest.get("id") != spec.get("id"):
+            continue
+        pair = (str(manifest.get("target")), str(manifest.get("tier")))
+        modified = path.stat().st_mtime
+        if pair not in newest or modified > newest[pair][0]:
+            newest[pair] = (modified, path, manifest)
+    return [(pair, path, manifest) for pair, (_, path, manifest) in sorted(newest.items(), key=lambda item: item[1][1].name)]
+
+
+def check_permissions(root, spec):
+    """`permissions` as the Store and Gizlet OS read them, in gizlet.toml and every built package."""
+    kind = spec.get("kind", "app")
+    declared = spec.get("permissions", [])
+    valid = True
+    if "permissions" in spec:
+        if kind != "app":
+            report("error", "permissions", f"permissions are for apps; a {kind} cannot ask for them, so remove it.", PERMISSIONS_DOC)
+            valid = False
+        elif not isinstance(declared, list):
+            report("error", "permissions", 'permissions must be a list, such as permissions = ["apps.read", "apps.launch"].', PERMISSIONS_DOC)
+            valid = False
+        else:
+            for index, value in enumerate(declared):
+                if value not in PERMISSIONS:
+                    report("error", "permissions", f"permissions[{index}] must be one of {', '.join(PERMISSIONS)}.", PERMISSIONS_DOC)
+                    valid = False
+                elif value in declared[:index]:
+                    report("error", "permissions", f'permissions[{index}] "{value}" is listed twice.', PERMISSIONS_DOC)
+                    valid = False
+    subcategories = spec.get("subcategories")
+    if kind == "app" and isinstance(subcategories, list) and "launcher" in subcategories and valid:
+        if not {"apps.read", "apps.launch"} & set(declared):
+            report("warn", "permissions", 'a launcher lists the apps with "apps.read" and starts them with "apps.launch"; without either, no profile can choose it as its home screen.', LAUNCHERS)
+    if not valid:
+        return
+    want = sorted(declared)
+    for _, path, manifest in newest_manifests(root, spec):
+        shown = path.relative_to(root).as_posix()
+        built = manifest["permissions"] if "permissions" in manifest else []
+        if not isinstance(built, list) or any(not isinstance(value, str) for value in built):
+            report("error", "permissions", f"{shown} has permissions {json.dumps(built)} in its manifest.json, but gizlet.toml says {json.dumps(declared)}; copy permissions from gizlet.toml into manifest.json when packaging, then package again.", PERMISSIONS_DOC)
+        elif len(set(built)) != len(built):
+            report("error", "permissions", f"{shown} lists a permission twice in its manifest.json, which Gizlet OS refuses to install; package again.", PERMISSIONS_DOC)
+        elif sorted(built) != want:
+            report("error", "permissions", f"{shown} has permissions {json.dumps(sorted(built))} in its manifest.json, but gizlet.toml says {json.dumps(want)}, so the Store fails the release; copy permissions from gizlet.toml into manifest.json when packaging, then package again.", PERMISSIONS_DOC)
+
+
 def check_background(root, spec, declared_assets=None):
     """`background` as the Store reads it, plus built `dist/*.gzl` and `dist/*.gzla` Schema 3/4 checks."""
     declared_assets = declared_assets or {}
@@ -1010,21 +1070,7 @@ def check_background(root, spec, declared_assets=None):
         for package in spec["packages"]:
             if isinstance(package, dict):
                 packages_by_pair[(str(package.get("target")), str(package.get("tier")))] = package
-    # The newest package of each target and tier, as gizlet-publish.py upload picks them.
-    newest = {}
-    for path in sorted((root / "dist").glob("*.gzl")):
-        try:
-            with zipfile.ZipFile(path) as archive:
-                manifest = json.loads(archive.read("manifest.json"))
-        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
-            continue
-        if not isinstance(manifest, dict) or manifest.get("id") != spec.get("id"):
-            continue
-        pair = (str(manifest.get("target")), str(manifest.get("tier")))
-        modified = path.stat().st_mtime
-        if pair not in newest or modified > newest[pair][0]:
-            newest[pair] = (modified, path, manifest)
-    for pair, (_, path, manifest) in sorted(newest.items(), key=lambda item: item[1][1].name):
+    for pair, path, manifest in newest_manifests(root, spec):
         shown = path.relative_to(root).as_posix()
         if background_valid:
             built = manifest["background"] if "background" in manifest else []
@@ -1241,6 +1287,7 @@ def check_manifest(root):
     check_art(root, spec, screenshots)
     check_controls(spec.get("controls"), kind == "app")
     check_background(root, spec, declared_assets)
+    check_permissions(root, spec)
     return spec
 
 
