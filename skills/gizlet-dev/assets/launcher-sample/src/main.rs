@@ -19,7 +19,7 @@ const COLUMNS: usize = 4;
 const HINTS: &str = "A Play   Y Details   X Store   Start Settings   Select System home";
 const PREVIEW: &str = "Trying it out: it can look, not open anything.";
 /// Shown when the profile took away `apps.read`: the launcher stays, and says how to get it back.
-const NO_APPS: &str = "Allow \"Read installed apps\" in this launcher's details, or press FN and Quit for the system home.";
+const NO_APPS: &str = "Allow \"Read installed apps\" in this launcher's details, or FN > Quit.";
 const ELSEWHERE: &str = "music elsewhere";
 
 /// An app on the grid.
@@ -290,7 +290,8 @@ fn draw(fonts: &mut Fonts, tiles: &[Tile], focus: usize, status: &Value, picks: 
         if !picks_line.is_empty() {
             fonts.text(&fonts.fit(&picks_line, 600.0, 16.0), 20, 404, 16.0, DIM);
         }
-        fonts.text(message, 20, 426, 16.0, WARN);
+        // Errors from the proxy can be long: one line, cut to the screen.
+        fonts.text(&fonts.fit(message, 600.0, 16.0), 20, 426, 16.0, WARN);
         fonts.text(HINTS, 20, 452, 16.0, DIM);
         rl::EndDrawing();
     }
