@@ -8,15 +8,16 @@ Check the [package specification](https://github.com/gizlet/gizlet/blob/main/doc
 
 ## Official shared runtimes
 
-Gizlet ships **13** official `kind = "runtime"` packages built against Gizlet OS `Runtime 1` (Debian `forky` arm64 snapshot `20261208T000000Z`) with zero duplicate `libc6`, Mesa, ALSA, or `libSDL2`.
+Gizlet ships **14** official `kind = "runtime"` packages built against Gizlet OS `Runtime 1` (Debian `forky` arm64 snapshot `20261208T000000Z`) with zero duplicate `libc6`, Mesa, ALSA, or `libSDL2`.
 
-### Core runners and Phase 1 runtimes (4)
+### Core runners and Phase 1 runtimes (5)
 
 | Source key (`runner` / `runtimes`) | Package ID | Role | Entry / `mount_names` |
 | --- | --- | --- | --- |
 | `github.com/gizlet/runtime-pm` | `io.gizlet.runtime-pm` | PortMaster container runner: Rust `pm`, `$controlfolder` shims (`control.txt`, `device_info.txt`, `mod_GizletOS.txt`, `mount`, `harbourmaster`), `gptokeyb2` (with transparent `GIZLET_UINPUT_SOCK` broker client), `gl4es`; unprivileged userns + `userxattr` OverlayFS + page-budgeted `lower-rw` + `LD_PRELOAD=/usr/lib/libpm_cow.so` + PID 1 cleanup + `GIZLET_BROKER` & `GIZLET_UINPUT_SOCK` forwarding | `entry = "bin/pm"`, `rootfs = "runtime.sqfs"` |
 | `github.com/gizlet/runtime-retroarch` | `io.gizlet.runtime-retroarch` | RetroArch 1.22.2 (KMSDRM/EGL/GLES3/ALSA) + 6 free Debian `forky` libretro cores: `nestopia` (NES), `bsnes_mercury_performance` (SNES), `mgba` (GBA), `gambatte` (GB/GBC), `beetle_pce_fast` (PC Engine), `beetle_wswan` (WonderSwan) | `entry = "bin/launch"`, `rootfs = "runtime.sqfs"` |
 | `github.com/gizlet/runtime-ppsspp` | `io.gizlet.runtime-ppsspp` | Upstream PPSSPP v2.0 + slim SDL3 (`KMSDRM`/`EGL`/`GLES`/`ALSA`) for PSP games and homebrew (`.elf`, `.pbp`, `.iso`, `.cso`) | `entry = "bin/launch"`, `rootfs = "runtime.sqfs"` |
+| `github.com/gizlet/runtime-flycast` | `io.gizlet.runtime-flycast` | Upstream Flycast v2.7 (GLES3, `Runtime 1` SDL2/ALSA/FreeType, ARM64 JIT) for Sega Dreamcast, NAOMI, and Atomiswave games and homebrew (`.cdi`, `.gdi`, `.chd`, `.elf`, `.zip`) | `entry = "bin/launch"`, `rootfs = "runtime.sqfs"` |
 | `github.com/gizlet/runtime-frt` | `io.gizlet.runtime-frt` | Godot 3.5.2 FRT 2.1.0 pure engine runtime mounted alongside `runtime-pm` for Godot 3 PortMaster ports | `rootfs = "runtime.sqfs"`, no `entry`, `mount_names = ["frt_3.5.2.squashfs", "frt_3.5.squashfs"]` |
 
 ### Extended language, engine, and display runtimes — Phase 2 (9)
@@ -199,6 +200,20 @@ entry = "rom/game.elf"
 
 `runtime-ppsspp` runs PSP homebrew/games such as `.elf`, `.pbp`, `.iso`, or `.cso` at `entry` and needs no extra `args` by default.
 
+### Flycast Dreamcast / NAOMI / Atomiswave game example
+
+```toml
+platform = "dc" # or "naomi" / "atomiswave"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-flycast"
+entry = "rom/game.cdi"
+```
+
+`runtime-flycast` runs Dreamcast, NAOMI, and Atomiswave homebrew/games such as `.cdi`, `.gdi`, `.chd`, `.elf`, or `.zip` at `entry` and needs no extra `args` by default (optional Flycast flags in `args`, such as `["-config", "config:rend.WideScreen=yes"]`, are forwarded before the content path).
+
 ### Schema 3 app rules
 
 - **`manifest.json` must emit `"schema": 3` and `"kind": "app"`** whenever `platform`, `runner`, `runtimes`, `args`, or `payload` is declared (or `"schema": 4` when the package also declares `assets = [...]`; see [shared asset packs](desktop-packages.md#shared-asset-packs)), and must copy those fields verbatim from `gizlet.toml`.
@@ -207,12 +222,13 @@ entry = "rom/game.elf"
   - For `runtime-pm`, point to the launch script (e.g. `entry = "port.sh"`).
   - For `runtime-retroarch`, point to the ROM file (e.g. `entry = "rom/game.nes"`).
   - For `runtime-ppsspp`, point to the PSP executable or disc image (e.g. `entry = "rom/game.elf"` or `"rom/game.iso"`).
+  - For `runtime-flycast`, point to the Dreamcast / NAOMI / Atomiswave image or executable (e.g. `entry = "rom/game.cdi"`, `"rom/game.chd"`, `"rom/game.elf"`, or `"rom/game.zip"`).
   - When `runner` is set, the Store skips ELF executable checks on `entry`. If `payload` is omitted, `entry` must exist as a regular file in the outer `.gzl` zip (or inside one of the package's mounted `.gzla` asset packs at `<mount>/<relpath>` under Schema 4). If `payload` is set, `entry` lives inside the mounted SquashFS `payload` image and need not exist in the outer zip.
 - **`runner`** (apps only): canonical lowercase Gizlet source key (`github.com/<owner>/<repo>` or `gizlet.io/<owner>/<slug>`) referencing a ready `kind = "runtime"` package that declares an `entry`. Automatically included in the package's runtime dependency closure. (On-device `gizlet run` also resolves package IDs such as `io.gizlet.runtime-pm` for local sideloaded packages, while Store publishing requires lowercase source keys.)
 - **`runtimes`** (apps and runtimes): optional list of up to 16 unique lowercase source keys referencing additional `kind = "runtime"` packages. Transitive dependencies are resolved topologically without cycles.
 - **`args`** (apps with `runner` only): optional list of up to 32 strings (at most 1024 characters each) forwarded to the runner after `--`.
 - **`payload`** (apps with `runner` only): optional single filename (no `/` or `..`, e.g. `payload = "port.sqfs"`) naming a SquashFS image (`hsqs` magic, regular file) at the root of the `.gzl`. Use `payload` when a PortMaster port contains symlinks or many small files, since `.gzl` zips forbid symlinks.
-- **`platform`** (top-level, for any `kind = "app"`, both `category = "game"` and `category = "app"`): one of `native` (default when omitted), `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, or `psp`. Disallowed for `service` and `runtime`. Copied into `manifest.json` so the Gizlet OS Launcher's Games and Apps views (and Web/desktop Stores) can filter by platform.
+- **`platform`** (top-level, for any `kind = "app"`, both `category = "game"` and `category = "app"`): one of `native` (default when omitted), `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, `psp`, `dc`, `naomi`, or `atomiswave`. Disallowed for `service` and `runtime`. Copied into `manifest.json` so the Gizlet OS Launcher's Games and Apps views (and Web/desktop Stores) can filter by platform.
 - **No web package required**: runner-based apps depend on Gizlet OS shared runtimes (`aarch64-unknown-linux-gnu`), so `check-project.py` does not warn when they omit `wasm32-unknown-emscripten`.
 
 ### Copyright and DMCA compliance
@@ -306,7 +322,7 @@ Its corresponding `manifest.json` inside the `.gzl` must emit `"schema": 3` and 
 
 ### Shared runtime invariants
 
-Follow the contract established by all 13 official `gizlet/runtime-*` repositories (`runtime-pm`, `runtime-retroarch`, `runtime-ppsspp`, `runtime-frt`, `runtime-bunjs`, `runtime-godot4`, `runtime-love`, `runtime-gmloader`, `runtime-mono`, `runtime-westonpack`, `runtime-box64`, `runtime-java`, and `runtime-python`):
+Follow the contract established by all 14 official `gizlet/runtime-*` repositories (`runtime-pm`, `runtime-retroarch`, `runtime-ppsspp`, `runtime-flycast`, `runtime-frt`, `runtime-bunjs`, `runtime-godot4`, `runtime-love`, `runtime-gmloader`, `runtime-mono`, `runtime-westonpack`, `runtime-box64`, `runtime-java`, and `runtime-python`):
 
 1. **Reproducible Bazel + `@gizlet_os` builds**: depend on `gizlet_os` (`debian_packages`, `debian_rootfs`, `krun_action`) in `MODULE.bazel` so Apple Silicon macOS (`libkrun`) and ARM64 Linux CI (`ubuntu-24.04-arm` namespaces) run the exact same hermetic build with zero network access inside build actions. Do not invoke bare `mmdebstrap` outside Bazel.
 2. **Runtime 1 snapshot alignment**: lock Debian packages against the same Debian `forky` arm64 snapshot as `gizlet/os/runtime/packages.json` (`20261208T000000Z`).
