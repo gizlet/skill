@@ -18,6 +18,8 @@ use std::sync::mpsc;
 const COLUMNS: usize = 4;
 const HINTS: &str = "A Play   Y Details   X Store   Start Settings   Select System home";
 const PREVIEW: &str = "Trying it out: it can look, not open anything.";
+/// Shown when the profile took away `apps.read`: the launcher stays, and says how to get it back.
+const NO_APPS: &str = "Allow \"Read installed apps\" in this launcher's details, or press FN and Quit for the system home.";
 const ELSEWHERE: &str = "music elsewhere";
 
 /// An app on the grid.
@@ -33,9 +35,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(connected) => connected?,
         None => return Err("no GIZLET_HOST_SOCK: choose this app as a profile's home launcher on Gizlet OS, or run it beside `gizlet host mock` (see README.md)".into()),
     };
-    let apps = host.call("apps.list", json!({}))?;
-    let apps = apps["apps"].as_array().cloned().unwrap_or_default();
+    // The person may switch any permission off. Without `apps.read` there is no grid, but the
+    // launcher stays up and says so: quitting at every start would only end in Gizlet OS's
+    // fallback to its own home.
+    let (apps, mut message) = match host.call("apps.list", json!({})) {
+        Ok(answer) => (answer["apps"].as_array().cloned().unwrap_or_default(), String::new()),
+        Err(HostError { code, .. }) if code == "permission_denied" => (Vec::new(), NO_APPS.to_string()),
+        Err(error) => return Err(error.into()),
+    };
     if std::env::args().nth(1).as_deref() == Some("--list") {
+        if !message.is_empty() {
+            println!("{message}");
+        }
         return list(&mut host, &apps);
     }
     // Back on the app the person left, as `return_context` says.
@@ -49,7 +60,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = picks_tx.send(store::picks(4));
     });
     let mut picks: Vec<Pick> = Vec::new();
-    let mut message = String::new();
 
     unsafe {
         rl::InitWindow(640, 480, c"Launcher".as_ptr());

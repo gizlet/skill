@@ -26,7 +26,7 @@ GIZLET_HOST_SOCK=/tmp/gizlet-host.sock cargo run --release            # the wind
 GIZLET_HOST_SOCK=/tmp/gizlet-host.sock cargo run --release -- --list  # what it reads, no window
 ```
 
-The mock prints what each request would do on a handheld. `--mode preview` shows what trying it out allows, `--kids` kids mode, `--decline` a person who cancels every confirmation, and `--apps FILE` your own list of apps (JSON, as `apps.list` returns them).
+The mock prints what each request would do on a handheld. `--mode preview` shows what trying it out allows, `--kids` kids mode, `--decline` a person who cancels every confirmation, `--lock-out` an app locked out of them for a wrong answer, and `--apps FILE` your own list of apps (JSON, as `apps.list` returns them).
 
 Build with Cargo, CMake and libclang; `cargo test --locked --lib` runs the protocol and catalog tests. Without `GIZLET_FONT_DIR` raylib's own font draws ASCII only; set it to a Gizlet runtime's `share/fonts` to see names in every language.
 

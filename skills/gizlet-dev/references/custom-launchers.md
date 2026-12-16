@@ -50,7 +50,7 @@ When the app runs with a permission, or as a launcher, `GIZLET_HOST_SOCK` names 
 {"type":"event","event":"status.changed","data":{"battery":{"percent":82,"charging":false},"network":{"online":true,"kind":"wifi","signal":71},"audio":{"volume":45,"muted":false,"output":"speaker"},"brightness":60}}
 ```
 
-`mode` is `launcher`, `preview` (the person is trying it out from the built-in Launcher: it gets only `apps.read` and `status.read`) or `app`. `capabilities` is what it may do now. A refused or failed request has `"ok":false` and an `error` with a `code`: `permission_denied`, `kids_mode_blocked`, `invalid_params`, `not_found`, `user_cancelled`, `busy`, `space_exhausted`, `too_large`, `io_error` or `internal`. Params are an object; a key a method does not take is refused.
+`mode` is `launcher`, `preview` (the person is trying it out from the built-in Launcher: it gets only `apps.read` and `status.read`) or `app`. `capabilities` is what it may do now. A refused or failed request has `"ok":false` and an `error` with a `code`: `permission_denied`, `kids_mode_blocked`, `invalid_params`, `not_found`, `user_cancelled`, `busy`, `space_exhausted`, `too_large`, `io_error` or `internal`. `permission_denied` names the `permission` it needs; without one, the app answered a confirmation with a wrong sequence and may not ask for another until the next boot. `user_cancelled` is B or Home on the confirmation. Params are an object; a key a method does not take is refused.
 
 | Method | Permission | Params |
 | --- | --- | --- |
@@ -99,6 +99,7 @@ On a computer, `gizlet host mock --socket PATH` serves the protocol with made-up
 | `--grant all\|LIST` | What the profile granted, such as `apps.read,apps.launch` (default `all`) |
 | `--kids` | Kids mode |
 | `--decline` | A person who cancels every confirmation |
+| `--lock-out` | An app that answered a confirmation wrongly: every one is refused with `permission_denied` |
 | `--apps FILE` | Your own list of apps, as `apps.list` returns them |
 | `--volume DIR`, `--home DIR` | A folder standing in for the TF2 card, and for `/home` |
 

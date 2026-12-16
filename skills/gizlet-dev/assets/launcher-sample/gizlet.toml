@@ -3,7 +3,7 @@
 # about pages) as references/store-listing.md describes before publishing.
 id = "dev.example.launcher-sample"
 name = "Launcher Sample"
-version = "0.1.0"
+version = "0.1.1"
 kind = "app"
 category = "app"
 subcategories = ["launcher"]
