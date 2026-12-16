@@ -295,6 +295,9 @@ payload = "port.sqfs"
         for platform, runner, entry, extra in (
             ("nes", "github.com/gizlet/runtime-retroarch", "rom/game.nes", 'args = ["--core", "nestopia"]\n'),
             ("psp", "github.com/gizlet/runtime-ppsspp", "rom/game.elf", ""),
+            ("dc", "github.com/gizlet/runtime-flycast", "rom/game.cdi", ""),
+            ("naomi", "github.com/gizlet/runtime-flycast", "rom/game.zip", ""),
+            ("atomiswave", "github.com/gizlet/runtime-flycast", "rom/game.zip", ""),
         ):
             with self.subTest(platform=platform):
                 toml = f"""\
