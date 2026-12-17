@@ -64,6 +64,10 @@ Apps and games using Gizlet's 14 official shared runtimes — JavaScript/TypeScr
 
 A music, radio or podcast app can keep playing after the player goes home on Gizlet OS. Declare `background = ["audio"]` in `gizlet.toml`, copy it into each package's `manifest.json`, and report what plays through a media session, as the [background audio guide](background-audio.md) describes.
 
+### Custom launchers
+
+An app can be a profile's home screen on Gizlet OS, or ask the system for its apps, status, files, saves or packages. Declare `permissions` in `gizlet.toml`, copy them into each package's `manifest.json`, and talk to the host proxy in `GIZLET_HOST_SOCK`, as the [custom launchers guide](custom-launchers.md) describes; the [launcher sample](../assets/launcher-sample/) is a minimal one in Rust and raylib.
+
 ## Playable or usable on device
 
 If the handheld needs a Gizlet OS system card, first use `$gizlet-flash` to prepare TF1. [Gizlet Flash instructions](https://github.com/gizlet/skill/tree/main/skills/gizlet-flash)

@@ -20,6 +20,7 @@ productivity = "Productivity"
 learning = "Learning"
 utility = "Utilities"
 developer = "Developer tools"
+launcher = "Launchers"
 
 [service]
 network = "Network & remote"

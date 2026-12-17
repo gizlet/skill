@@ -1408,6 +1408,105 @@ class CheckProjectSchema4Tests(unittest.TestCase):
                     self.assertIn(snippet, msgs, msgs)
 
 
+LAUNCHER_TOML = """\
+id = "dev.example.arcade-hall"
+name = "Arcade Hall"
+version = "0.2.0"
+kind = "app"
+category = "app"
+subcategories = ["launcher"]
+permissions = {permissions}
+description = "A home screen for Gizlet OS that shows the installed games as arcade cabinets."
+color = "#3b5bdb"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "把已安装的游戏摆成一排街机的质子 OS 主屏启动器。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Play"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/arcade-hall"
+"""
+
+
+def launcher_manifest(permissions):
+    manifest = {
+        "schema": 1,
+        "id": "dev.example.arcade-hall",
+        "name": "Arcade Hall",
+        "version": "0.2.0",
+        "runtime": 1,
+        "target": "aarch64-unknown-linux-gnu",
+        "tier": "lite",
+        "entry": "bin/arcade-hall",
+    }
+    if permissions is not None:
+        manifest["permissions"] = permissions
+    return manifest
+
+
+class CheckProjectPermissionsTests(unittest.TestCase):
+    PACKAGE = "dev.example.arcade-hall-0.2.0-aarch64-unknown-linux-gnu-lite.gzl"
+
+    def check(self, permissions, manifest_permissions=None, *, build=True, toml=LAUNCHER_TOML):
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, toml.format(permissions=json.dumps(permissions)))
+            if build:
+                write_gzl(tmp, self.PACKAGE, launcher_manifest(manifest_permissions), {"bin/arcade-hall": b"\x7fELF"})
+            return run_check(tmp)
+
+    def test_a_launcher_with_permissions_in_both_files_passes(self):
+        declared = ["apps.read", "apps.launch", "status.read", "system.open"]
+        # The order grants nothing more or less.
+        code, errors, warnings, out = self.check(declared, list(reversed(declared)))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(errors, [], out)
+        self.assertEqual([w for w in warnings if " permissions " in w], [], out)
+
+    def test_every_permission_is_known(self):
+        code, errors, _, out = self.check(["apps.read"], ["apps.read"])
+        self.assertEqual(code, 0, out)
+        code, errors, _, out = self.check(["apps.read", "apps.write", "apps.read"], build=False)
+        self.assertEqual(code, 1, out)
+        joined = "\n".join(errors)
+        self.assertIn("permissions[1] must be one of apps.read, apps.launch", joined, out)
+        self.assertIn('permissions[2] "apps.read" is listed twice', joined, out)
+
+    def test_a_package_must_declare_what_gizlet_toml_lists(self):
+        code, errors, _, out = self.check(["apps.read", "apps.launch"], ["apps.read"])
+        self.assertEqual(code, 1, out)
+        self.assertIn('has permissions ["apps.read"] in its manifest.json, but gizlet.toml says ["apps.launch", "apps.read"]', "\n".join(errors), out)
+        code, errors, _, out = self.check(["apps.read"], None)
+        self.assertEqual(code, 1, out)
+        self.assertIn("has permissions [] in its manifest.json", "\n".join(errors), out)
+        code, errors, _, out = self.check(["apps.read"], ["apps.read", "apps.read"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("lists a permission twice", "\n".join(errors), out)
+
+    def test_only_apps_ask_for_permissions(self):
+        toml = LAUNCHER_TOML.replace('kind = "app"\ncategory = "app"\nsubcategories = ["launcher"]\n', 'kind = "service"\n').replace('entry = "bin/arcade-hall"\n', 'entry = "bin/arcade-hall"\nsettings = "bin/settings"\n')
+        code, errors, _, out = self.check(["apps.read"], build=False, toml=toml)
+        self.assertEqual(code, 1, out)
+        self.assertIn("permissions are for apps; a service cannot ask for them", "\n".join(errors), out)
+
+    def test_a_launcher_without_the_apps_permissions_is_warned(self):
+        code, errors, warnings, out = self.check(["status.read"], ["status.read"])
+        self.assertEqual(errors, [], out)
+        self.assertIn('a launcher lists the apps with "apps.read"', "\n".join(warnings), out)
+
+
 def run_test_detect_cli(project_dir, scan_path, *extra_args):
     cmd = [sys.executable, str(SCRIPT), "--test-detect", str(scan_path), *extra_args, str(project_dir)]
     return subprocess.run(cmd, capture_output=True, text=True)

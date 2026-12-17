@@ -1,0 +1,26 @@
+# What a custom launcher's gizlet.toml adds: `permissions`, and the `launcher` subcategory so the
+# Store lists it with the other home screens. Complete the listing (icon, cover, screenshots,
+# about pages) as references/store-listing.md describes before publishing.
+id = "dev.example.launcher-sample"
+name = "Launcher Sample"
+version = "0.1.1"
+kind = "app"
+category = "app"
+subcategories = ["launcher"]
+permissions = ["apps.read", "apps.launch", "status.read", "system.open"]
+description = "A minimal home screen for Gizlet OS: the profile's apps, the device's status and the Store's picks."
+color = "#3b5bdb"
+runtime = 1
+
+[[controls]]
+button = "a"
+action = "Play"
+
+[[controls]]
+button = "x"
+action = "Store"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/gizlet-launcher-sample"
