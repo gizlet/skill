@@ -13,7 +13,7 @@ Inspect the upstream port archive and pick one type:
 
 | Type | What you have | Runtime model | `runner` | `runtimes` | `entry` |
 | --- | --- | --- | --- | --- | --- |
-| **Type 1 — Pure native** | C/C++/Rust ARM64 port or bridge loader (e.g. `sdlpal`, DevilutionX, OpenMW, `pm-gta-sa`) | Native app | omit | omit | `bin/launch` (or direct ELF if it already handles `GIZLET_SAVE_DIR` and needs no workspace symlinks) |
+| **Type 1 — Pure native** | C/C++/Rust ARM64 port or bridge loader (e.g. `sdlpal`, DevilutionX, OpenMW, `gizlet/ports` (`io.gizlet.gta-sa`)) | Native app | omit | omit | `bin/launch` (or direct ELF if it already handles `GIZLET_SAVE_DIR` and needs no workspace symlinks) |
 | **Type 2 — Pure single engine** | Content package for one shared engine: Godot 3/4 `.pck`, LÖVE `.love`, GameMaker `.apk`/`.port`/`data.win`, Python/Pygame `.py`, standard Mono/FNA `.exe`, single-binary Box64 `x86_64` ELF (or JS/TS via `runtime-bunjs`) | Direct engine runner app | `github.com/gizlet/runtime-*` | omit (or add `runtime-westonpack` when requested by `mono`/`box64`) | Content file path (e.g. `data/game.pck`) — zero shell script |
 | **Type 3 — Multi-runtime / custom composition** | Multiple runtimes combined, custom `LD_PRELOAD` patchers, or a custom launcher/splash (e.g. Mono + Westonpack + `wavebank.so`, or LÖVE + Java + Westonpack + `budget.so`) | Native app | omit | `["github.com/gizlet/runtime-...", ...]` | `bin/launch` (AArch64 ELF) |
 
@@ -26,7 +26,7 @@ Inspect the upstream port archive and pick one type:
 | `platform` | When to use | Examples |
 | --- | --- | --- |
 | `native` | Self-contained, install-and-play apps and games whose full assets are legally bundled (default when omitted). Do **not** label `supertux` as `port`. | `overeaten`, `supertux` |
-| `port` | Ported games and apps whose game data is separated from the shell package and supplied via `[[assets]]`. | `pm-gta-sa`, zero-copyright Godot/Mono/Java/SDLPAL shells |
+| `port` | Ported games and apps whose game data is separated from the shell package and supplied via `[[assets]]`. | `gizlet/ports` (`io.gizlet.gta-sa`), zero-copyright Godot/Mono/Java/SDLPAL shells |
 | `portmaster` | **Legacy compatibility only** for existing `runtime-pm` packages. Do **not** use for new or migrated ports. | Frozen `runtime-pm` packages |
 
 Copy `platform` verbatim into `manifest.json` under Schema 3 (or Schema 5 when the package declares `[[assets]]` with Schema 5 fields).
@@ -58,10 +58,10 @@ Apply a strict split between your launcher shell and third-party/commercial game
   - **Affected:** rare closed-source native Linux ARM64 ELFs (and `dlopen()`-mapped native Linux ARM64 `.so` files, since `PROT_EXEC` fails with `EACCES` on `noexec`) stored on TF2. Copy only that executable into `$GIZLET_SAVE_DIR/work/` with `chmod 0755` when missing or changed, and keep the remaining large assets symlinked.
 - **Dynamic linker and inherited FDs:** when `bin/launch` re-`execv`s the actual target binary, invoke it via `$GIZLET_RUNTIME_1/lib/ld-linux-aarch64.so.1 --library-path "$GIZLET_RUNTIME_1/lib:$GIZLET_APP_DIR" ...` (or `$GIZLET_RUNTIME_1/bin/gizlet-run` once Runtime 1 preserves `LD_LIBRARY_PATH`), never the host base `/lib/ld-linux-aarch64.so.1`. Never close unknown inherited file descriptors: Gizlet OS holds an app running-lock FD without `O_CLOEXEC`.
 
-### Blueprint `gizlet.toml` (modeled on `gizlet/pm-gta-sa`)
+### Blueprint `gizlet.toml` (modeled on `gizlet/ports/ports/io.gizlet.gta-sa`)
 
 ```toml
-id = "io.gizlet.pm-gta-sa"
+id = "io.gizlet.gta-sa"
 name = "Grand Theft Auto: San Andreas"
 version = "0.2.0"
 kind = "app"
@@ -93,7 +93,7 @@ assets = ["gamedata"]
 
 ### Blueprint `launch.c`
 
-Adapt the symlink list, seeded default file, environment variables, and target executable path to your port (see `gizlet/pm-gta-sa`'s `launch.c` for the full production launcher including log redirection and case-insensitive subdirectory links):
+Adapt the symlink list, seeded default file, environment variables, and target executable path to your port (see `gizlet/ports`'s `ports/io.gizlet.gta-sa/src/launch.c` for the full production launcher including log redirection and case-insensitive subdirectory links):
 
 ```c
 // Build: zig cc -target aarch64-linux-gnu.2.34 -std=c11 -Os -Wall -Wextra -Werror -o bin/launch launch.c
