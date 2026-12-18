@@ -8,6 +8,7 @@ A request may name no idea at all, such as "help me develop an app and publish i
 flowchart TD
     Start["Identify the requested outcome"] --> Route{"What does the user need?"}
     Route -->|Upgrade an existing repo| Upgrade["Inspect repo and follow migration guide"]
+    Route -->|Port a game or migrate from PortMaster| Port["Follow the porting guide (native launcher or direct engine runner)"]
     Route -->|Publish an existing project| Publish["Find or ask the release route, then check the package"]
     Route -->|New idea or design change| Audience["Who will use it, when, and for how long?"]
     Audience --> Kind{"What should they be able to do?"}
@@ -27,6 +28,8 @@ flowchart TD
     Build -->|Publish requested| Publish
     Publish --> Verify["Verify the exact release and return the install link"]
 ```
+
+When porting an existing game or migrating a PortMaster package, skip the new-idea interview and follow the [porting guide](porting.md) (do not use the frozen legacy `io.gizlet.runtime-pm` runtime or `platform = "portmaster"` for new ports).
 
 ## Shared questions
 

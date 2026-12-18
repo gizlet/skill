@@ -1539,6 +1539,125 @@ class CheckProjectSchema5Tests(unittest.TestCase):
             + extra_toml
         )
 
+    def test_valid_port_platform_direct_runner_and_native(self):
+        # 1) Direct-runner Schema 5 port shell (Type 2, zero script, no port.sqfs)
+        runner_toml = self._base_app_toml(
+            '[[assets]]\n'
+            'name = "game"\n'
+            'title = "Game Pack"\n'
+            'titles = { zh-CN = "游戏数据包" }\n'
+            'mount = "data/game.pck"\n'
+            'kind = "file"\n'
+            'download = false\n'
+            'required = true\n\n'
+            '[[assets.detect]]\n'
+            'extensions = [".pck"]\n'
+            'checks = [{ offset = 0, equals = "GDPC" }]\n\n'
+            '[[packages]]\n'
+            'target = "aarch64-unknown-linux-gnu"\n'
+            'tier = "lite"\n'
+            'runner = "github.com/gizlet/runtime-godot4"\n'
+            'entry = "data/game.pck"\n'
+            'args = ["--gptk=controls.gptk"]\n'
+            'assets = ["game"]\n',
+            top_extra='platform = "port"\n',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, runner_toml)
+            write_gzl(
+                tmp,
+                "io.gizlet.pm-demo-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 5,
+                    "kind": "app",
+                    "platform": "port",
+                    "id": "io.gizlet.pm-demo",
+                    "name": "Schema 5 Demo",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "runner": "github.com/gizlet/runtime-godot4",
+                    "entry": "data/game.pck",
+                    "args": ["--gptk=controls.gptk"],
+                    "assets": [
+                        {
+                            "name": "game",
+                            "title": "Game Pack",
+                            "titles": {"zh-CN": "游戏数据包"},
+                            "kind": "file",
+                            "mount": "data/game.pck",
+                            "download": False,
+                            "required": True,
+                            "detect": [{"extensions": [".pck"], "checks": [{"offset": 0, "equals": "GDPC"}]}],
+                        }
+                    ],
+                },
+                {"controls.gptk": b"a = space\n"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+        # 2) Native Schema 5 port shell with runtimes[] (Type 3, no runner)
+        native_toml = self._base_app_toml(
+            '[[assets]]\n'
+            'name = "gamedata"\n'
+            'title = "Game Data"\n'
+            'titles = { zh-CN = "游戏数据" }\n'
+            'mount = "gamedata"\n'
+            'kind = "dir"\n'
+            'download = false\n'
+            'required = true\n\n'
+            '[[assets.detect]]\n'
+            'dirs = ["sample"]\n'
+            'files = ["game.exe"]\n\n'
+            '[[packages]]\n'
+            'target = "aarch64-unknown-linux-gnu"\n'
+            'tier = "lite"\n'
+            'entry = "bin/launch"\n'
+            'runtimes = ["github.com/gizlet/runtime-mono", "github.com/gizlet/runtime-westonpack"]\n'
+            'assets = ["gamedata"]\n',
+            top_extra='platform = "port"\n',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, native_toml)
+            write_gzl(
+                tmp,
+                "io.gizlet.pm-demo-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 5,
+                    "kind": "app",
+                    "platform": "port",
+                    "id": "io.gizlet.pm-demo",
+                    "name": "Schema 5 Demo",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/launch",
+                    "runtimes": ["github.com/gizlet/runtime-mono", "github.com/gizlet/runtime-westonpack"],
+                    "assets": [
+                        {
+                            "name": "gamedata",
+                            "title": "Game Data",
+                            "titles": {"zh-CN": "游戏数据"},
+                            "kind": "dir",
+                            "mount": "gamedata",
+                            "download": False,
+                            "required": True,
+                            "detect": [{"dirs": ["sample"], "files": ["game.exe"]}],
+                        }
+                    ],
+                },
+                {"bin/launch": b"\x7fELF" + b"\x00" * 60},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertTrue(all("wasm32-unknown-emscripten" in w for w in warnings), warnings)
+
     def test_valid_schema5_portmaster_shell_with_optional_dlc_and_rom_shell(self):
         # 1) PortMaster shell with download=false root slot + hosted optional DLC (required=false)
         pm_toml = self._base_app_toml(
