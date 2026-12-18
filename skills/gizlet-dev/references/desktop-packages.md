@@ -41,7 +41,7 @@ Single-package `.gzl` (Schema 1/2/3) remains the default for small or single-pla
 
 | Mechanism | Scope | Format | When to use |
 | --- | --- | --- | --- |
-| `kind = "runtime"` ([shared runtimes](runtimes.md)) | Shared **across different gizlets** | Single-platform SquashFS `rootfs` (`schema: 3`) | Reusable engines, emulators, language runtimes, and compatibility layers (`runtime-pm`, `runtime-bunjs`, `runtime-godot4`, ...) |
+| `kind = "runtime"` ([shared runtimes](runtimes.md)) | Shared **across different gizlets** | Single-platform SquashFS `rootfs` (`schema: 3`) | Reusable engines, emulators, language runtimes, and compatibility layers (`runtime-godot4`, `runtime-love`, `runtime-bunjs`, ...) |
 | `[[assets]]` (Schema 4) | Shared **within one gizlet** across its own targets or tiers | Hosted required directories (`schema: 4` `.gzl` + Schema 1 `.gzla`, `packages.split = 1`) | Multi-platform art, audio, levels, or models using all Schema 4 defaults (`download = true`, `required = true`, `kind = "dir"`, no `title`/`titles`/`detect`) |
 | `[[assets]]` (Schema 5) | Per-gizlet asset slots (up to 8 total) | Hosted optional DLCs + local unhosted dirs/files (`schema: 5` `.gzl` + optional `.gzla`, `packages.split = 2`) | Optional DLCs (`required = false`), PortMaster/ROM shells (`download = false`), single-file/ZIP ROM slots (`kind = "file"`), slot `title`/`titles`, or local `[[assets.detect]]` reuse |
 
@@ -91,14 +91,14 @@ entry = "bin/sky-merchant"
 assets = ["common", "hd"]        # upgrades to schema: 5
 ```
 
-#### Example 2 — PortMaster shell (`download = false` root data + optional hosted DLC)
+#### Example 2 — Native port shell (`download = false` local data + optional hosted DLC)
 
 ```toml
 [[assets]]
 name = "gamedata"
 title = "Game Data"
 titles = { zh-CN = "游戏数据" }
-mount = ""
+mount = "gamedata"
 kind = "dir"
 download = false
 required = true
@@ -118,8 +118,7 @@ required = false
 [[packages]]
 target = "aarch64-unknown-linux-gnu"
 tier = "lite"
-runner = "github.com/gizlet/runtime-pm"
-entry = "port.sh"
+entry = "bin/launch"
 assets = ["gamedata", "zh-patch"]
 ```
 
@@ -182,7 +181,7 @@ Each `checks` table specifies at least one of the 5 constant-cost read-only prim
 
 - Listed apps' `detect` rules are aggregated at `GET /api/v1/asset-rules.json` (with strong `ETag` and offline snapshots bundled in Launchers).
 - **Zero background auto-scanning:** inserting a TF2 card, launching the Launcher, or installing an app never walks the disk. Installing a `schema: 5` app reads only the existing volume-keyed `asset-index.json` cache (`0` scan I/O); scanning happens only when the user explicitly clicks scan (compiling rules into an in-memory O(1) dispatch tree). Re-scanning never overwrites `manual` or `unpacked` bindings, and unbinding never deletes original user files.
-- **Read-only kernel isolation:** on Gizlet OS, native/emulator apps mount bound local dirs/files read-only inside a private `CLONE_NEWNS` (`MS_RDONLY | MS_NOSYMFOLLOW | MS_NOSUID | MS_NODEV`; `.zip` ROM entries stream once to an internal read-only `rom-cache`), and `runtime-pm` mounts `download = false` directories as read-only OverlayFS lowerdirs (`GIZLET_LOCAL_ASSETS_JSON`) so writes land in `GIZLET_SAVE_DIR`. On macOS, same-volume APFS uses copy-on-write `clonefile`; cross-volume macOS and Windows use symlinks/Junctions. Devices manage local bindings independently and never copy local hard-drive assets across machines when writing cards or installing over LAN.
+- **Read-only kernel isolation:** on Gizlet OS, native/emulator apps mount bound local dirs/files read-only inside a private `CLONE_NEWNS` (`MS_RDONLY | MS_NOSYMFOLLOW | MS_NOSUID | MS_NODEV`; `.zip` ROM entries stream once to an internal read-only `rom-cache`), and legacy `runtime-pm` mounts `download = false` directories as read-only OverlayFS lowerdirs (`GIZLET_LOCAL_ASSETS_JSON`) so writes land in `GIZLET_SAVE_DIR`. On macOS, same-volume APFS uses copy-on-write `clonefile`; cross-volume macOS and Windows use symlinks/Junctions. Devices manage local bindings independently and never copy local hard-drive assets across machines when writing cards or installing over LAN.
 
 ### Testing `[[assets.detect]]` locally before publishing
 
@@ -225,22 +224,21 @@ In each referencing `.gzl`'s `manifest.json`:
 {
   "schema": 5,
   "kind": "app",
-  "platform": "portmaster",
-  "id": "io.gizlet.pm-gta-sa",
+  "platform": "port",
+  "id": "io.gizlet.gta-sa",
   "name": "Grand Theft Auto: San Andreas",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "runtime": 1,
   "target": "aarch64-unknown-linux-gnu",
   "tier": "lite",
-  "runner": "github.com/gizlet/runtime-pm",
-  "entry": "port.sh",
+  "entry": "bin/launch",
   "assets": [
     {
       "name": "gamedata",
       "title": "GTA: San Andreas Data",
       "titles": { "zh-CN": "圣安地列斯游戏数据" },
       "kind": "dir",
-      "mount": "",
+      "mount": "gamedata",
       "download": false,
       "required": true,
       "detect": [
