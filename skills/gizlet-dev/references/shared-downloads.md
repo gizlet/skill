@@ -4,13 +4,21 @@
 
 Read `GIZLET_APP_DIR` for packaged assets. Use `GIZLET_SAVE_DIR` for progress, settings, credentials, generated worksheets and private media. Keep the existing save format and IDs when upgrading.
 
-The handheld and desktop launchers create `GIZLET_SHARED_DIR` for the application. It is the same directory for every profile running this app on the device. Use it for public books, lesson audio, shared indexes and disposable caches. Anyone using the app can see and change these files. Keep custom or private catalogues separate. Avoid hard-coded paths. Fall back to the save directory when the variable is missing or empty.
+The handheld and desktop launchers create `GIZLET_SHARED_DIR` for the application. It is the same directory for every profile running this app on the device. Use it for public books, lesson audio, shared indexes and disposable caches. Anyone using the app can see and change these files. Keep custom or private catalogues separate. All three environment variable names remain unchanged across 3-partition and 4-partition TF1 cards; never hard-code `/data` or `/media/tf1`. Fall back to the save directory when `GIZLET_SHARED_DIR` is missing or empty.
 
-Shared content survives profile removal, package updates and uninstall. A user can remove it explicitly in Storage. Rebuild indexes and tolerate missing content after cleanup. A runner receives the application's directory, so expose it inside the runtime only if needed.
+On Gizlet OS storage-v2 (4-partition TF1 cards), the three directories resolve as follows:
+
+| Variable | Gizlet OS path | Filesystem and isolation |
+| --- | --- | --- |
+| `GIZLET_APP_DIR` | `/media/tf1/apps/<id>/` (`/var/lib/gizlet/device/packages/apps/<id>/` on legacy 3-partition cards) | Read-only package view (exFAT `GIZLETDATA` partition; native ELFs run from a read-only `payload.sqfs` view). |
+| `GIZLET_SHARED_DIR` | `/media/tf1/shared/<id>/` (`/var/lib/gizlet/device/shared/<id>/` on legacy 3-partition cards) | exFAT user-visible `GIZLETDATA` partition. `/media/*` stays read-only globally while the Launcher bind-mounts only the owning app's `/media/tf1/shared/<id>/` read-write inside that app's mount namespace. Do not rely on POSIX symlinks, executable bits, or POSIX permissions here. |
+| `GIZLET_SAVE_DIR` | `/var/lib/gizlet/profiles/<profile>/apps/<id>/` | ext4 system state partition (`GIZLETVAR`), private `0700` per-app UID sandbox with journaling for saves, credentials, and SQLite databases. `/data` remains a compatibility symlink to `/var/lib/gizlet`. |
+
+Shared content survives profile removal and package updates; on uninstall the user can choose whether to keep or remove it, and can also clear it explicitly in Storage. Rebuild indexes and tolerate missing content after cleanup. A runner receives the application's directory, so expose it inside the runtime only if needed.
 
 ## Migrate once
 
-Only move public resources whose origin is known. On Gizlet OS the current profile is a bind mount. Use `gizlet shared migrate library --json` with a relative directory in the calling app's save area. The broker selects the current physical profile and moves the folder within the data partition. An `import` value of `null` means there is no outstanding merge. Otherwise the value is a relative path below `GIZLET_SHARED_DIR` containing the old data. Merge missing verified items, leave newer shared editions intact, and preserve unresolved conflicts. Call again after interruption. On desktop, perform the same migration locally. Keep originals until a successful move or a fully verified copy.
+Only move public resources whose origin is known. On Gizlet OS the current profile is a bind mount. Use `gizlet shared migrate library --json` with a relative directory in the calling app's save area. The broker selects the current physical profile and moves the folder into the app's shared directory (across partitions on 4-partition TF1 cards). An `import` value of `null` means there is no outstanding merge. Otherwise the value is a relative path below `GIZLET_SHARED_DIR` containing the old data. Merge missing verified items, leave newer shared editions intact, and preserve unresolved conflicts. Call again after interruption. On desktop, perform the same migration locally. Keep originals until a successful move or a fully verified copy.
 
 ## Submit from a worker thread
 

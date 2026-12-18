@@ -76,6 +76,20 @@ Implement the brief's shortest complete flow first. Check that the layout fits e
 
 Test game rules or core app behavior separately from rendering. For randomized games, test generation invariants across seeds and exercise one repeatable full run. Run the desktop app when possible. If the user has an available handheld, install the package with `gizlet install /path/to/game.gzl`, then check launch, physical controls, screen legibility, audio and resume/save where applicable, and return to Launcher. Record separately which checks completed on the desktop and the physical device.
 
+### Storage layout and directory variables
+
+Always locate packaged files, saves, and shared content through the unchanged environment variables `GIZLET_APP_DIR`, `GIZLET_SAVE_DIR`, and `GIZLET_SHARED_DIR`. Never hard-code `/data` or `/media/tf1`.
+
+On Gizlet OS 4-partition TF1 cards (storage-v2), TF1 separates ext4 system state (`GIZLETVAR` at `/var/lib/gizlet`, with `/data` kept as a compatibility symlink to `/var/lib/gizlet`) from the exFAT user-visible data partition (`GIZLETDATA` at `/media/tf1`):
+
+| Variable | Gizlet OS path | Notes |
+| --- | --- | --- |
+| `GIZLET_APP_DIR` | `/media/tf1/apps/<id>/` (legacy 3-partition cards: `/var/lib/gizlet/device/packages/apps/<id>/`) | Read-only app directory (native ELFs run from a read-only `payload.sqfs` mount). |
+| `GIZLET_SHARED_DIR` | `/media/tf1/shared/<id>/` (legacy 3-partition cards: `/var/lib/gizlet/device/shared/<id>/`) | Cross-profile public downloads on the exFAT user-visible partition. `/media/*` stays read-only globally; the Launcher bind-mounts only the owning app's `/media/tf1/shared/<id>/` read-write inside its mount namespace. |
+| `GIZLET_SAVE_DIR` | `/var/lib/gizlet/profiles/<profile>/apps/<id>/` | Per-profile saves, settings, credentials, and SQLite state on ext4 (`0700` per-app UID sandbox). |
+
+Shared runtimes (`/var/lib/gizlet/device/packages/runtimes/`) and background services (`/var/lib/gizlet/device/packages/services/`) stay on the ext4 system state partition. See [shared directories and downloads](shared-downloads.md) for cross-profile downloads and migration rules.
+
 ### Screen size
 
 One package runs on screens of different sizes and shapes: the R36S's 640×480, the R36MAX2's 1024×768, a desktop window at whatever size the player drags it to, and the web player's frame. Lay out from the size the app has, not from fixed numbers:
