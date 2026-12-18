@@ -82,7 +82,7 @@ A page opened with `system.open` gives the screen back once the person leaves it
 
 When someone else asks for an app while the launcher is on screen (`gizlet start`, Remote Connection, the FN menu's **Open**), the launcher hears `session.handoff` and is ended `grace_ms` (1.5 s) later if it has not quit.
 
-Quitting the launcher from the FN menu, `system.open("home")`, or exiting with status 0 on its own leaves the system home on screen until the person goes back from its dock. A launcher that fails within 10 seconds of starting three times in a row is given up on the same way, with a notice. So exit with a non-zero status only on a real failure.
+Quitting the launcher from the FN menu, `system.open("home")`, or exiting with status 0 on its own leaves the system home on screen until the person goes back from its dock. A launcher that exits with a non-zero status is started again a second later, for as long as it fails: nothing is counted. The way out is the person's: holding SELECT for a second as the launcher is about to start (as the handheld starts, after it failed, or back from an app it opened) keeps the system home instead. So exit with a non-zero status only on a real failure.
 
 Updates happen in the built-in Launcher, never in place: the package manager does not replace a package while it runs. To offer the launcher's own update, `system.open("store/updates")`.
 

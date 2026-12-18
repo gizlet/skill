@@ -46,4 +46,4 @@ Open its details (Y), choose **Set as home launcher**, and go back to the home s
 2. A game started from it gets the whole screen and sound, and quitting the game comes back to it with the focus on that game.
 3. FN → Quit leaves the system home on screen; the dock's first button opens the launcher again.
 4. **Go Home and Keep Playing** from a music app comes back to it, and `other-audio on` arrives.
-5. Started three times in a row with a crash right away, the system home stays with **Retry** and **Use system home**.
+5. Holding SELECT as the handheld starts, or as the launcher comes back from a game, keeps the system home instead.
