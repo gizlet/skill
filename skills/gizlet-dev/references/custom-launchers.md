@@ -44,7 +44,7 @@ When the app runs with a permission, or as a launcher, `GIZLET_HOST_SOCK` names 
 ```json
 {"type":"hello","version":1,"mode":"launcher","kids_mode":false,"capabilities":["apps.read","apps.launch","status.read","system.open"],"profile":{"id":"default","name":"Idy","language":"zh-CN","theme":"dark","swap_ab":false,"clock_24h":true,"battery_percent":true,"ui_sounds":true},"return_context":{"reason":"app_exit","app_id":"io.gizlet.overeaten","duration_secs":1420,"exit_code":0,"backgrounded":false}}
 {"id":1,"method":"apps.list","params":{}}
-{"id":1,"ok":true,"result":{"apps":[{"id":"io.gizlet.overeaten","kind":"app","name":"Overeaten","localized_name":"吃吃吃","icon_path":"/data/device/packages/apps/io.gizlet.overeaten/icon.png","color":"#c8553d","installed_at":1797300000,"last_played_at":1797408720,"has_update":false,"running":false}]}}
+{"id":1,"ok":true,"result":{"apps":[{"id":"io.gizlet.overeaten","kind":"app","name":"Overeaten","localized_name":"吃吃吃","icon_path":"/media/tf1/apps/io.gizlet.overeaten/icon.png","color":"#c8553d","installed_at":1797300000,"last_played_at":1797408720,"has_update":false,"running":false}]}}
 {"id":2,"method":"apps.launch","params":{"id":"io.gizlet.overeaten"}}
 {"id":2,"ok":true,"result":{"handoff":"exit_to_run"}}
 {"type":"event","event":"status.changed","data":{"battery":{"percent":82,"charging":false},"network":{"online":true,"kind":"wifi","signal":71},"audio":{"volume":45,"muted":false,"output":"speaker"},"brightness":60}}
@@ -105,4 +105,4 @@ On a computer, `gizlet host mock --socket PATH` serves the protocol with made-up
 | `--apps FILE` | Your own list of apps, as `apps.list` returns them |
 | `--volume DIR`, `--home DIR` | A folder standing in for the TF2 card, and for `/home` |
 
-On the handheld, set it as the home launcher from its details and check, as the sample's README lists: it starts at boot with nothing flashing first, a game gets the whole screen and comes back to the launcher with the focus on it, FN → Quit leaves the system home, background music comes back to it, and three crashes in a row fall back to the system home.
+On the handheld, set it as the home launcher from its details and check, as the sample's README lists: it starts at boot with nothing flashing first, a game gets the whole screen and comes back to the launcher with the focus on it, FN → Quit leaves the system home, background music comes back to it, a crash restarts it a second later, and holding SELECT as it starts keeps the system home.

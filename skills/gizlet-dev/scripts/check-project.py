@@ -495,7 +495,7 @@ def check_listing(spec, screenshots):
             report("error", "listing", "The description is longer than 500 characters.", SPEC)
         return
     if not (isinstance(description, str) and description.strip()):
-        report("error", "listing", "gizlet.toml has no description, so the Store keeps the gizlet unlisted.", LISTING)
+        report("error", "listing", "gizlet.toml has no description, so the Store keeps the gizlet out of its lists.", LISTING)
     elif len(description) > 500:
         report("error", "listing", "The description is longer than 500 characters.", SPEC)
     elif len(description) < 60:
@@ -504,7 +504,7 @@ def check_listing(spec, screenshots):
     if missing:
         report("error", "listing", f"gizlet.toml has no descriptions for {', '.join(missing)}.", LISTING)
     if not spec.get("icon"):
-        report("error", "listing", "gizlet.toml names no icon, so the Store keeps the gizlet unlisted.", LISTING)
+        report("error", "listing", "gizlet.toml names no icon, so the Store keeps the gizlet out of its lists.", LISTING)
     if not color:
         report("error", "listing", "gizlet.toml has no color to match the cartridge and page to the art.", LISTING)
     if not app:
@@ -512,7 +512,7 @@ def check_listing(spec, screenshots):
     if not spec.get("cover"):
         report("error", "listing", "gizlet.toml names no cover, so large Store and Launcher cards show the icon on a plain background.", LISTING)
     if not screenshots:
-        report("error", "listing", "gizlet.toml lists no screenshots; add real 640x480 captures of the app.", LISTING)
+        report("error", "listing", "gizlet.toml lists no screenshots; add real 1024x768 captures of the app.", LISTING)
     elif len(screenshots) < 3:
         report("warn", "listing", f"gizlet.toml lists {len(screenshots)} screenshot(s); show at least 3 key screens.", LISTING)
     if not spec.get("about"):
@@ -720,13 +720,12 @@ def check_desktop_input(root, spec):
         return
     copies = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "--", "*input_config.rs").stdout.split()
     for copy in copies:
-        report("warn", "input", f"{copy} is a copy of the old desktop input code; depend on gizlet-device-input (or rayui 0.3 or later) instead.", DESKTOP_INPUT)
+        report("warn", "input", f"{copy} is a copy of the old desktop input code; depend on gizlet-device-input (or rayui, or game-kit-host) instead.", DESKTOP_INPUT)
     cargo = root / "Cargo.toml"
     if cargo.is_file():
         text = cargo.read_text(encoding="utf-8", errors="replace")
-        rayui = re.search(r'rayui\s*=\s*\{[^}]*tag\s*=\s*"v0\.(\d+)', text)
-        if "gizlet-device-input" not in text and not (rayui and int(rayui.group(1)) >= 3):
-            report("warn", "input", "The app does not read its controls through gizlet-device-input (or rayui 0.3 or later), so the player's key and controller settings do not reach it.", DESKTOP_INPUT)
+        if not re.search(r'^\s*(?:\[[\w.-]*dependencies\.)?(gizlet-device-input|rayui|game-kit-host)\s*[=\]]', text, re.MULTILINE) and "gizlet/device-input" not in text:
+            report("warn", "input", "The app does not read its controls through gizlet-device-input (directly, or through rayui or game-kit-host), so the player's key and controller settings do not reach it.", DESKTOP_INPUT)
         return
     packages = spec.get("packages")
     targets = {package.get("target") for package in packages if isinstance(package, dict)} if isinstance(packages, list) else set()

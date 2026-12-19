@@ -35,7 +35,7 @@ When porting an existing game or migrating a PortMaster package, skip the new-id
 
 Find out who it is for, what they enjoy or need, and the situation where they will use it. A child, a partner, a friend, the requester, and a broad audience are all useful answers. Ask for an approximate age range only if it changes reading level, controls, or content. Ask for favorite themes or routines when they would change the experience. Apply preferences the user actually describes.
 
-Use the target device the user provides. Default to the R36S when the user wants a Gizlet handheld release and leaves the device open. Record useful answers in the brief using non-identifying details and avoid asking for personal details unrelated to design.
+Use the target device the user provides. When the user wants a Gizlet handheld release and leaves the device open, target every Gizlet OS handheld ([gizlet.io/install](https://gizlet.io/install)) with one package. Record useful answers in the brief using non-identifying details and avoid asking for personal details unrelated to design.
 
 ## The goal for review
 
@@ -44,7 +44,7 @@ After the questions, and before any work, write the goal as one short message th
 - **What:** the game or app in one or two sentences, with its one signature mechanic or top task.
 - **For whom and when:** the audience and the situation where it is used, with a session length for games.
 - **Scope:** the smallest playable or usable slice to build first, and what is left out.
-- **Target:** the device, stack and input, such as the R36S with the D-pad, A and B (the layout adapts to every screen size, 640×480 being the smallest), and the stack the [development guide](development.md) recommends for it.
+- **Target:** the device, stack and input, such as Gizlet OS handhelds with the D-pad, A and B (the layout adapts to every screen size and shape), and the stack the [development guide](development.md) recommends for it.
 - **Acceptance checks:** how you will know it works, split into what you can check on the desktop, in CI and in the Store, and what needs a real handheld.
 - **Publication:** Gizlet OS handheld package (required) and [browser play](distribution.md#play-in-the-gizletio-player) in the gizlet.io player (recommended by default for apps, so people can try it on desktop or browser before installing); native macOS and Windows packages ([platform guide](desktop-packages.md)) are optional, as are GitHub Pages and standalone desktop installers. First ask the release route with the two one-sentence options and the recommendation in [Ask the user](release.md#ask-the-user): from this computer with only a Gizlet account, or with GitHub. Then identify the Store languages, whether the user wants any optional macOS or Windows packages, and for the GitHub route the GitHub owner, repository name and visibility (plus GitHub Pages or standalone installers if requested); for the local route, the hosted gizlet's slug.
 - **Assumptions:** every choice you made for the user because they said "you decide".

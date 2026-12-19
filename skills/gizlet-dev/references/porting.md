@@ -2,7 +2,7 @@
 
 Use this guide when porting an existing game or migrating a PortMaster package to Gizlet OS. Check the [shared runtimes guide](runtimes.md), [asset slots](desktop-packages.md#shared-asset-packs), and the [package specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md) alongside it.
 
-> **`io.gizlet.runtime-pm` is frozen / legacy.** Do **not** depend on `github.com/gizlet/runtime-pm` for new or migrated ports. Existing packages continue to work because Gizlet OS retains the `is_runtime_pm()` compatibility path in `local_assets`, and the repository stays frozen in place. All new and migrated ports use one of **two runtime models only**:
+> **`io.gizlet.runtime-pm` is frozen.** Do **not** depend on `github.com/gizlet/runtime-pm` for new or migrated ports; it stays only so existing packages keep working. New and migrated ports use one of **two runtime models**:
 >
 > 1. **Native app** — AArch64 ELF `entry = "bin/launch"` (or the game binary directly), no `runner`, optional `runtimes = [...]`.
 > 2. **Direct engine runner app** — `runner = "github.com/gizlet/runtime-*"`, zero shell script.
@@ -13,7 +13,7 @@ Inspect the upstream port archive and pick one type:
 
 | Type | What you have | Runtime model | `runner` | `runtimes` | `entry` |
 | --- | --- | --- | --- | --- | --- |
-| **Type 1 — Pure native** | C/C++/Rust ARM64 port or bridge loader (e.g. `sdlpal`, DevilutionX, OpenMW, `gizlet/ports` (`io.gizlet.gta-sa`)) | Native app | omit | omit | `bin/launch` (or direct ELF if it already handles `GIZLET_SAVE_DIR` and needs no workspace symlinks) |
+| **Type 1 — Pure native** | C/C++/Rust ARM64 port or bridge loader (e.g. `sdlpal`, DevilutionX, OpenMW, the GTA: San Andreas port `gizlet.io/idy/gta-sa`) | Native app | omit | omit | `bin/launch` (or direct ELF if it already handles `GIZLET_SAVE_DIR` and needs no workspace symlinks) |
 | **Type 2 — Pure single engine** | Content package for one shared engine: Godot 3/4 `.pck`, LÖVE `.love`, GameMaker `.apk`/`.port`/`data.win`, Python/Pygame `.py`, standard Mono/FNA `.exe`, single-binary Box64 `x86_64` ELF (or JS/TS via `runtime-bunjs`) | Direct engine runner app | `github.com/gizlet/runtime-*` | omit (or add `runtime-westonpack` when requested by `mono`/`box64`) | Content file path (e.g. `data/game.pck`) — zero shell script |
 | **Type 3 — Multi-runtime / custom composition** | Multiple runtimes combined, custom `LD_PRELOAD` patchers, or a custom launcher/splash (e.g. Mono + Westonpack + `wavebank.so`, or LÖVE + Java + Westonpack + `budget.so`) | Native app | omit | `["github.com/gizlet/runtime-...", ...]` | `bin/launch` (AArch64 ELF) |
 
@@ -26,7 +26,7 @@ Inspect the upstream port archive and pick one type:
 | `platform` | When to use | Examples |
 | --- | --- | --- |
 | `native` | Self-contained, install-and-play apps and games whose full assets are legally bundled (default when omitted). Do **not** label `supertux` as `port`. | `overeaten`, `supertux` |
-| `port` | Ported games and apps whose game data is separated from the shell package and supplied via `[[assets]]`. | `gizlet/ports` (`io.gizlet.gta-sa`), zero-copyright Godot/Mono/Java/SDLPAL shells |
+| `port` | Ported games and apps whose game data is separated from the shell package and supplied via `[[assets]]`. | `gizlet.io/idy/gta-sa`, zero-copyright Godot/Mono/Java/SDLPAL shells |
 | `portmaster` | **Legacy compatibility only** for existing `runtime-pm` packages. Do **not** use for new or migrated ports. | Frozen `runtime-pm` packages |
 
 Copy `platform` verbatim into `manifest.json` under Schema 3 (or Schema 5 when the package declares `[[assets]]` with Schema 5 fields).
@@ -56,9 +56,9 @@ Apply a strict split between your launcher shell and third-party/commercial game
 - **TF2 `noexec` trap:** Gizlet OS mounts `/media/tf2` with `nosuid,nodev,noexec,noatime` (`r36-mount-disk`, `sunxi-mount-disk`, `rk3566-mount-disk`), and bind mounts preserve `ST_NOEXEC`.
   - **Unaffected** (read into memory by loaders or runtimes rather than `execve`'d from TF2): Android `.so` libraries loaded by in-memory loaders (e.g. `libGTASA.so`), `.exe`, `.jar`, `.pck`, `data.win`, and Box64 `x86_64` ELFs.
   - **Affected:** rare closed-source native Linux ARM64 ELFs (and `dlopen()`-mapped native Linux ARM64 `.so` files, since `PROT_EXEC` fails with `EACCES` on `noexec`) stored on TF2. Copy only that executable into `$GIZLET_SAVE_DIR/work/` with `chmod 0755` when missing or changed, and keep the remaining large assets symlinked.
-- **Dynamic linker and inherited FDs:** when `bin/launch` re-`execv`s the actual target binary, invoke it via `$GIZLET_RUNTIME_1/lib/ld-linux-aarch64.so.1 --library-path "$GIZLET_RUNTIME_1/lib:$GIZLET_APP_DIR" ...` (or `$GIZLET_RUNTIME_1/bin/gizlet-run` once Runtime 1 preserves `LD_LIBRARY_PATH`), never the host base `/lib/ld-linux-aarch64.so.1`. Never close unknown inherited file descriptors: Gizlet OS holds an app running-lock FD without `O_CLOEXEC`.
+- **Dynamic linker and inherited FDs:** when `bin/launch` re-`execv`s the actual target binary, invoke it via `$GIZLET_RUNTIME_1/lib/ld-linux-aarch64.so.1 --library-path "$GIZLET_RUNTIME_1/lib:$GIZLET_APP_DIR" ...` (or `$GIZLET_RUNTIME_1/bin/gizlet-run`, which keeps the caller's `LD_LIBRARY_PATH`), never the host base `/lib/ld-linux-aarch64.so.1`. Never close unknown inherited file descriptors: Gizlet OS holds an app running-lock FD without `O_CLOEXEC`.
 
-### Blueprint `gizlet.toml` (modeled on `gizlet/ports/ports/io.gizlet.gta-sa`)
+### Blueprint `gizlet.toml` (modeled on the hosted gizlet `gizlet.io/idy/gta-sa`)
 
 ```toml
 id = "io.gizlet.gta-sa"
@@ -93,7 +93,7 @@ assets = ["gamedata"]
 
 ### Blueprint `launch.c`
 
-Adapt the symlink list, seeded default file, environment variables, and target executable path to your port (see `gizlet/ports`'s `ports/io.gizlet.gta-sa/src/launch.c` for the full production launcher including log redirection and case-insensitive subdirectory links):
+Adapt the symlink list, seeded default file, environment variables, and target executable path to your port. A production launcher usually adds log redirection and case-insensitive subdirectory links:
 
 ```c
 // Build: zig cc -target aarch64-linux-gnu.2.34 -std=c11 -Os -Wall -Wextra -Werror -o bin/launch launch.c
@@ -251,9 +251,9 @@ int main(void) {
 
 For single-engine content packages, drop all PortMaster `*.sh`, `control.txt`, and `mount *.squashfs` commands, omit `payload`, and point `runner` directly at the matching official runtime.
 
-### Direct-runner engine table (7)
+### Direct-runner engine table
 
-All 7 engine runtimes follow the unified runner CLI contract (`bin/launch run --dir=... --entry=... --save=... [-- <args...>]`) and keep their existing `mount_names` for backwards compatibility with legacy `runtime-pm` packages. (For JavaScript/TypeScript apps, `github.com/gizlet/runtime-bunjs` is also a direct runner with `entry = "bin/gizlet-bun"`; see [runtimes.md](runtimes.md).)
+The engine runtimes follow the unified runner CLI contract (`bin/launch run --dir=... --entry=... --save=... [-- <args...>]`) and keep their existing `mount_names` for backwards compatibility with legacy `runtime-pm` packages. (For JavaScript/TypeScript apps, `github.com/gizlet/runtime-bunjs` is also a direct runner with `entry = "bin/gizlet-bun"`; see [runtimes.md](runtimes.md).)
 
 | Runner (`runner`) | Package ID | Expected `entry` | Supported `args` | Transitive / optional `runtimes` | Behavior |
 | --- | --- | --- | --- | --- | --- |
@@ -266,7 +266,6 @@ All 7 engine runtimes follow the unified runner CLI contract (`bin/launch run --
 | `github.com/gizlet/runtime-box64` | `io.gizlet.runtime-box64` | `x86_64` ELF | `--gptk=<relpath>`, `--weston` | Optional `github.com/gizlet/runtime-westonpack` | Runs `bin/box64 <entry>`; with `--weston` and `runtime-westonpack` in `runtimes`, wraps via Weston. |
 
 - **Keyboard/mouse mapping (`--gptk=<relpath>`):** omit `--gptk` for games with native gamepad support. When set, the runner launches `$GIZLET_RUNTIME_1/bin/gptokeyb2` (connected automatically to `GIZLET_UINPUT_SOCK`) and terminates it on exit.
-- **OS / Runtime 1 prerequisite:** `--gptk=<relpath>` (bundled `$GIZLET_RUNTIME_1/bin/gptokeyb2`), native `runtimes[]` mounting, `GIZLET_RUNTIME_1` and `SDL_GAMECONTROLLERCONFIG` export on native apps, `gizlet-run` preserving caller `LD_LIBRARY_PATH`, and Runtime 1's `C.UTF-8` locale (`LOCPATH`) require the updated Gizlet OS / Runtime 1 release. Each engine also requires its direct-runner release carrying `entry = "bin/launch"`.
 
 ### Blueprint `gizlet.toml` (Godot 4 `.pck` with local slot)
 
@@ -353,7 +352,7 @@ assets = ["gamedata"]
 
 - **Locate mounted runtimes:** Gizlet OS mounts every declared runtime and its transitive dependencies read-only at `/run/gizlet/mnt/<runtime_package_id>` (e.g. `/run/gizlet/mnt/io.gizlet.runtime-mono`) and exports them in `GIZLET_RUNTIMES_JSON` (`[{"id":"...","mount_names":["..."],"path":"/run/gizlet/mnt/..."}]`). Prefer reading `GIZLET_RUNTIMES_JSON` (or `/run/gizlet/mnt/<runtime_id>`); never read legacy `/run/pm/runtimes/*.squashfs`.
 - **Locate Runtime 1 and local assets:** read `GIZLET_RUNTIME_1` (containing `bin/gizlet-run`, `lib/ld-linux-aarch64.so.1`, `bin/gptokeyb2`, and `lib/libinterpose.aarch64.so`) and `GIZLET_ASSET_<NAME>_PATH` (e.g. `GIZLET_ASSET_GAMEDATA_PATH`).
-- **`gizlet-run` contract:** on updated Runtime 1, `$GIZLET_RUNTIME_1/bin/gizlet-run`:
+- **`gizlet-run` contract:** `$GIZLET_RUNTIME_1/bin/gizlet-run`:
   - Preserves caller `LD_LIBRARY_PATH` by invoking `ld-linux-aarch64.so.1 --library-path <rt1>/lib:<LD_LIBRARY_PATH>` (keeping `<rt1>/lib` first so system libraries are not shadowed).
   - When `<rt1>/lib/locale` exists, sets `LOCPATH=<rt1>/lib/locale` and defaults `LANG=C.UTF-8` if `LANG` is unset or empty (so Java reports `sun.jnu.encoding=UTF-8` and UTF-8 paths work).
 - **Wayland / desktop OpenGL via `runtime-westonpack`:**
@@ -363,6 +362,7 @@ assets = ["gamedata"]
   ```
 
   (Pair with `SdlDesktop.exe` for Mono desktop-GL games.)
+- **Audio:** play through ALSA's `default` device with `Runtime 1`'s libraries, which routes to the system PipeWire graph; a launcher that starts the game in its own namespace follows the [runner audio contract](runtimes.md#audio).
 - **`gptokeyb2` lifecycle:** when a Type 3 port needs virtual keyboard/mouse input, `fork`/`exec` `$GIZLET_RUNTIME_1/bin/gptokeyb2` from `bin/launch` with `GIZLET_UINPUT_SOCK` inherited (add `$GIZLET_RUNTIME_1/lib/libinterpose.aarch64.so` to `LD_PRELOAD` only when the target process requires interposition). Forward `SIGTERM`/`SIGINT` to the game, wait for the game to exit, and send `SIGTERM` (then `SIGKILL` after a short timeout) and `waitpid` `gptokeyb2` before `bin/launch` exits.
 
 ## PortMaster → Gizlet OS mapping

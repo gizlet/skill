@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: gizlet/os
-          ref: 3f37329e22f0c1052c000d79c960bd243a46e3b2
+          ref: 9e8f7610b41b81d707f9cf55bb88094a1b0dcdf0 # v0.28.0
           path: gizlet-os
           persist-credentials: false
       - name: Install Rust and raylib build prerequisites
@@ -62,7 +62,7 @@ jobs:
           use-cache: false
       - name: Build Gizlet runtime raylib
         working-directory: gizlet-os
-        run: bazel build --config=r36s //runtime:raylib
+        run: bazel build --config=rk3326 //runtime:raylib
       - name: Build Gizlet packages
         env:
           GIZLET_RAYLIB_LIB: ${{ github.workspace }}/gizlet-os/bazel-bin/runtime

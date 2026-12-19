@@ -14,7 +14,7 @@
 >
 > 根据 https://github.com/gizlet/skill 检查当前仓库，并修复所有不符合 Gizlet 规范的地方。
 >
-> 用 https://github.com/gizlet/skill 优化性能。这个游戏在 R36S 上转镜头时会卡，先判断最值得查的原因，再给一个能验证它的测试方法。
+> 用 https://github.com/gizlet/skill 优化性能。这个游戏在掌机上转镜头时会卡，先判断最值得查的原因，再给一个能验证它的测试方法。
 >
 > 我插了一张 TF 卡。请根据 https://github.com/gizlet/skill 帮我识别这张卡并安装 Gizlet OS。
 >
@@ -35,7 +35,9 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | 创建项目仓库并完成首次提交 | [项目初始化指南](skills/gizlet-dev/references/project-setup.md) |
 | 寻找游戏美术、界面图标和音效 | [CC0 素材目录](skills/gizlet-dev/references/cc0-assets.md) |
 | 在本地构建并在掌机上测试 | [开发指南](skills/gizlet-dev/references/development.md) |
-| 打包 JS/TS（`runtime-bunjs`）、PortMaster / 模拟器应用与游戏，或构建共享运行时（`kind = "runtime"`，Schema 3） | [共享运行时指南](skills/gizlet-dev/references/runtimes.md) |
+| 用共享运行时运行 JS/TS 应用、引擎游戏或模拟器自制游戏，或构建共享运行时 | [共享运行时指南](skills/gizlet-dev/references/runtimes.md) |
+| 移植现有游戏或迁移 PortMaster 包 | [移植指南](skills/gizlet-dev/references/porting.md) |
+| 打包 Gizlet OS、网页及可选的 Mac / Windows 包，用资源槽放 `.gzla` 资源包、可选 DLC 和本地游戏数据 | [平台打包指南](skills/gizlet-dev/references/desktop-packages.md) |
 | 发布网页端试玩（gizlet.io 播放器、GitHub Pages）及可选的 Mac / Windows 独立安装包 | [跨平台发布指南](skills/gizlet-dev/references/distribution.md) |
 | 在 Windows 和 macOS 上读取键盘和手柄，并遵循 Launcher 的按键设置 | [桌面输入指南](skills/gizlet-dev/references/desktop-input.md) |
 | 在 Gizlet OS 上回到主页后，让音乐、电台继续播放 | [后台播放指南](skills/gizlet-dev/references/background-audio.md) |

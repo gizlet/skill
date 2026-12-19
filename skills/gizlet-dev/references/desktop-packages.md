@@ -23,7 +23,7 @@ Windows and macOS packages are optional, so omitting them needs no explanation a
 Desktop builds leave out the `gizlet-os` feature, so `raylib-sys` builds a desktop raylib with CMake. Keep handheld-only code, such as evdev input, behind `cfg(all(target_os = "linux", feature = "gizlet-os"))`, and locate assets next to the executable rather than through absolute paths. Read keys and gamepads through gizlet-device-input, with its `evdev` feature under `gizlet-os`, as the [input guide](desktop-input.md#rust) describes. Build each desktop target with `cargo build --release --locked --target TARGET`.
 
 - **Windows.** Follow [Models Viewer](https://github.com/gizlet/models-viewer/tree/977ae5182b2eb21e9db7a0b59ea3cf5e55646e10), which ships an `x86_64-pc-windows-msvc` `full` package. Its `.cargo/config.toml` links the C runtime statically for that target and points CMake at `scripts/msvc-static-crt.cmake`, so raylib uses the same runtime and the app needs no Visual C++ redistributable. Set that toolchain file only for Windows, as `CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc` in `[env]`, because a global `CMAKE_TOOLCHAIN_FILE` breaks the Intel macOS cross-build. `bindgen` needs libclang: set `LIBCLANG_PATH` to `C:\Program Files\LLVM\bin` on hosted runners. Windows runners may check out text with CRLF line endings, so add `*.sh text eol=lf` and any extensionless scripts to `.gitattributes`. Building needs Windows with Visual Studio's C++ tools, CMake, and LLVM.
-- **macOS.** Build both targets on a Mac, adding them with `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. The linker signs the executables ad hoc and they link only system frameworks, so no Developer ID is needed. Check each with `file bin/NAME` and run the assembled package folder from its own directory with the `GIZLET_*` variables set before releasing. Install the released package with Gizlet for macOS when one is available, since no gizlet has published a macOS package through the Store before.
+- **macOS.** Build both targets on a Mac, adding them with `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. The linker signs the executables ad hoc and they link only system frameworks, so no Developer ID is needed. Check each with `file bin/NAME` and run the assembled package folder from its own directory with the `GIZLET_*` variables set before releasing, then install the released package with Gizlet for macOS.
 
 ## Flutter
 
@@ -31,13 +31,13 @@ Desktop packages are not validated for Flutter. A Flutter macOS `.app` contains 
 
 ## Shared asset packs
 
-`[[assets]]` declares up to **8 asset slots** per app or service (forbidden for `kind = "runtime"`). It covers three unified use cases across **Schema 4** and **Schema 5**:
+`[[assets]]` declares up to **8 asset slots** per app or service (forbidden for `kind = "runtime"`). The [package specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md#shared-asset-packs) defines the fields; this section is the working guide. Slots cover three uses:
 
 1. **Multi-platform shared packs (Schema 4 / 5)** — split large art, audio, levels, or models into content-addressed `.gzla` archives (`download = true`, `required = true`) instead of duplicating them inside every platform `.gzl`.
 2. **Optional hosted DLCs (Schema 5)** — mark a hosted `.gzla` slot `required = false` (with `title` / `titles`) so the base app installs fast and players download or uninstall HD textures, voice packs, or localization packs on demand in the Launcher.
 3. **Local unhosted assets (Schema 5)** — mark a slot `download = false` (directory `kind = "dir"` or single file `kind = "file"`, with declarative `[[assets.detect]]` rules) for PortMaster shells and single-file ROM shells where zero copyrighted game files are packed or uploaded (`0 B` R2 storage) and players supply their own data read-only from a TF2 card, Steam library, or local directory.
 
-Single-package `.gzl` (Schema 1/2/3) remains the default for small or single-platform projects that do not need shared packs, optional DLCs, or local user-supplied assets.
+A project that needs none of these ships plain `.gzl` packages.
 
 | Mechanism | Scope | Format | When to use |
 | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ Single-package `.gzl` (Schema 1/2/3) remains the default for small or single-pla
 | `[[assets]]` (Schema 4) | Shared **within one gizlet** across its own targets or tiers | Hosted required directories (`schema: 4` `.gzl` + Schema 1 `.gzla`, `packages.split = 1`) | Multi-platform art, audio, levels, or models using all Schema 4 defaults (`download = true`, `required = true`, `kind = "dir"`, no `title`/`titles`/`detect`) |
 | `[[assets]]` (Schema 5) | Per-gizlet asset slots (up to 8 total) | Hosted optional DLCs + local unhosted dirs/files (`schema: 5` `.gzl` + optional `.gzla`, `packages.split = 2`) | Optional DLCs (`required = false`), PortMaster/ROM shells (`download = false`), single-file/ZIP ROM slots (`kind = "file"`), slot `title`/`titles`, or local `[[assets.detect]]` reuse |
 
-**Minimal schema auto-selection:** packages that reference only pure Schema 4 slots stay `schema: 4` (`packages.split = 1`), keeping older Launchers (`split=1`) unaffected. As soon as any slot referenced by a package uses a Schema 5 feature (`kind = "file"`, `download = false`, `required = false`, `title`, `titles`, or `detect`), that package's `manifest.json` automatically upgrades to `schema: 5` (`packages.split = 2`). Clients advertise capability via `split=2` on Store install/list endpoints (and `"split": 2` on `POST /api/v1/updates`); older clients receive `409 launcher_upgrade_required` on `/install` and `status: "launcher_upgrade_required"` on `/updates`.
+**Schema selection:** a package whose slots all use the Schema 4 defaults writes `schema: 4`; a package referencing any slot with `kind = "file"`, `download = false`, `required = false`, `title`, `titles` or `detect` writes `schema: 5`. Clients that cannot read it are told to update the Launcher.
 
 On code-only updates, unchanged hosted `.gzla` packs upload 0 B (via `reuse: true` or SHA-256 deduplication) and reuse local files on devices via hard links or `clonefile`. Optional hosted DLCs have no separate version or `dev`/`stable` channel — they are locked to the installed app version's `manifest.json` hashes, and uninstalling one removes only files recorded in `.gizlet/assets/<name>.CHECKSUMS`.
 
@@ -179,8 +179,8 @@ Each `checks` table specifies at least one of the 5 constant-cost read-only prim
 
 **Manual-only scanning and read-only runtime mounting:**
 
-- Listed apps' `detect` rules are aggregated at `GET /api/v1/asset-rules.json` (with strong `ETag` and offline snapshots bundled in Launchers).
-- **Zero background auto-scanning:** inserting a TF2 card, launching the Launcher, or installing an app never walks the disk. Installing a `schema: 5` app reads only the existing volume-keyed `asset-index.json` cache (`0` scan I/O); scanning happens only when the user explicitly clicks scan (compiling rules into an in-memory O(1) dispatch tree). Re-scanning never overwrites `manual` or `unpacked` bindings, and unbinding never deletes original user files.
+- **Rules stay on the device:** each client builds its own `device/store/asset-rules.json` from the `detect` rules in the `manifest.json` of the Schema 5 apps installed on it, offline. The Store serves no aggregated rule list.
+- **Scanning only on request:** inserting a TF2 card, starting the Launcher or installing an app never walks the disk; installing a `schema: 5` app only consults the existing per-volume index. A scan runs when the player starts one (on Gizlet OS, **Settings → Asset Scan**). Re-scanning never overwrites `manual` or `unpacked` bindings, and unbinding never deletes the player's files.
 - **Read-only kernel isolation:** on Gizlet OS, native/emulator apps mount bound local dirs/files read-only inside a private `CLONE_NEWNS` (`MS_RDONLY | MS_NOSYMFOLLOW | MS_NOSUID | MS_NODEV`; `.zip` ROM entries stream once to an internal read-only `rom-cache`), and legacy `runtime-pm` mounts `download = false` directories as read-only OverlayFS lowerdirs (`GIZLET_LOCAL_ASSETS_JSON`) so writes land in `GIZLET_SAVE_DIR`. On macOS, same-volume APFS uses copy-on-write `clonefile`; cross-volume macOS and Windows use symlinks/Junctions. Devices manage local bindings independently and never copy local hard-drive assets across machines when writing cards or installing over LAN.
 
 ### Testing `[[assets.detect]]` locally before publishing

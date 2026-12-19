@@ -188,7 +188,7 @@ HINTS = {
     "infected": "That release was quarantined by malware checks and cannot be marked stable.",
     "repeat_infringer": "This account or repository owner is suspended from publishing.",
     # Publish console only
-    "browser_required": "Only the user can do this, in the publish console at gizlet.io/publish or the Launcher's Publish page.",
+    "browser_required": "Only the user can do this, in the publish console at gizlet.io/account#gizlets or the desktop Launcher's Developer → My Gizlets.",
     "github_not_linked": "The user links a GitHub sign-in to the account at gizlet.io before managing a GitHub gizlet or binding a repository.",
     "forbidden": "The user's GitHub account needs admin or maintain permission on the repository.",
     "app_not_installed": "The user installs the Gizlet GitHub App on the private repository, then binds it again.",
