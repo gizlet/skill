@@ -32,19 +32,21 @@ Escape, Tab, F1–F12 and the modifier keys are reserved for the browser and the
 
 ```toml
 [dependencies]
-gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.0.0", features = ["raylib"] }
+gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.1.0", features = ["raylib"] }
 
 [features]
 gizlet-os = ["raylib-sys/nobuild", "gizlet-device-input/evdev"]
 ```
 
-Apps on [rayui](https://github.com/gizlet/rayui) 0.5 or later already read their controls this way: rayui depends on the crate, turns Gizlet buttons into actions, and only collects desktop text while `!frame.keyboard_is_gamepad`. Other apps create one `gizlet_device_input::Input` and call `read(time)` each frame. `Frame::mapped` holds the buttons, sticks and triggers, `Frame::active(button)` also counts a tap released between two frames, and `Frame::keyboard_is_gamepad` tells whether the keyboard is currently acting as a virtual gamepad (desktop/web with no controller connected) or pure text input (Gizlet OS, or when a controller is connected). [Overeaten](https://github.com/gizlet/overeaten)'s `src/input.rs` is a complete example.
+Apps on [rayui](https://github.com/gizlet/rayui) or [game-kit](https://github.com/gizlet/game-kit)'s `game-kit-host` already read their controls this way: rayui depends on the crate, turns Gizlet buttons into actions, and only collects desktop text while `!frame.keyboard_is_gamepad`. Other apps create one `gizlet_device_input::Input` and call `read(time)` each frame. `Frame::mapped` holds the buttons, sticks and triggers, `Frame::active(button)` also counts a tap released between two frames, and `Frame::keyboard_is_gamepad` tells whether the keyboard is currently acting as a virtual gamepad (desktop/web with no controller connected) or pure text input (Gizlet OS, or when a controller is connected). [Overeaten](https://github.com/gizlet/overeaten)'s `src/input.rs` is a complete example.
 
 The same code runs in a browser build (`wasm32-unknown-emscripten`), where `Input::read` takes the state from the page. Link the crate's `web/src/emscripten.js` with `-C link-arg=--js-library` (find it with `cargo metadata`, as Overeaten's `scripts/web.sh` does), and follow [browser play](distribution.md#play-in-the-gizletio-player) for the page.
 
+`Input` also drives feedback where the hardware has it: `capabilities()`, `rumble(strong, weak, duration_ms)`, `stop_rumble()`, and `set_led` / `set_led_zone` / `clear_leds` for gamepad LEDs.
+
 ## Other stacks
 
-Implement nothing yourself. A C or C++ program links the crate; a browser game uses the web module through `guest()`; an engine with its own input driver configures it from the mapping at start. Ask in gizlet/device-input before adding support for another stack, so it lands there for every app.
+Implement nothing yourself. A C or C++ program links the crate with its `capi` feature and includes `gizlet_device_input.h`; a Flutter app wraps its UI in `GizletInputScope` from the `gizlet_device_input` package, fed by flutter_gizlet's runner; a browser game uses the web module through `guest()`; an engine with its own input driver configures it from the mapping at start. Each is shown in [device-input's README](https://github.com/gizlet/device-input#readme). Ask in gizlet/device-input before adding support for another stack, so it lands there for every app.
 
 ## Checking an app
 

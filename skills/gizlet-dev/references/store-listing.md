@@ -7,7 +7,7 @@ The listing is the first thing players see, on screens from the handheld's 640×
 | Field | Shown |
 | --- | --- |
 | `cover` | The large cards on the Store home page and in the desktop Launchers' Discover, the top of the gizlet page, and the handheld Store at 640×360. Without a cover these places show the icon on a plain `color` background, which looks unfinished on a large screen. |
-| `icon` | Small cards, lists, the Library, the cartridge's label window, and the handheld Launcher at 128×128, cropped to rounded corners. |
+| `icon` | Small cards, lists, the Library, the cartridge's label window, and the handheld Launcher at 128×128. An opaque icon gets rounded corners; transparent margins are kept as drawn. |
 | `screenshots` | The gizlet page, the desktop Launchers, and the handheld Store's detail view at 640×480. |
 | `name`, `description` | Every card and the gizlet page. Cards cut descriptions to one or two lines. |
 | `kind`, `category`, `subcategories`, `platform` | The main group, matching subgroups in Explore, and (for any `kind = "app"`, both games and apps) platform filters on the Gizlet OS Launcher's Games and Apps views and Web/desktop Stores (`native`, `port`, `portmaster` [legacy], `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, `psp`, `dc`, `naomi`, `atomiswave`). |

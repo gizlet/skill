@@ -14,7 +14,7 @@ Send your agent a request like one of these.
 >
 > Use https://github.com/gizlet/skill to check this repository and fix everything that does not follow the Gizlet conventions.
 >
-> Use https://github.com/gizlet/skill to optimize this game on R36S. Turning the camera stutters. Which cause would you test first, and how would you measure it?
+> Use https://github.com/gizlet/skill to optimize this game on my handheld. Turning the camera stutters. Which cause would you test first, and how would you measure it?
 >
 > I inserted a TF card. Use https://github.com/gizlet/skill to identify it and help me install Gizlet OS.
 >
@@ -35,7 +35,9 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | Create the project repository and its first commit | [Project setup](skills/gizlet-dev/references/project-setup.md) |
 | Find game art, interface icons, and sounds | [CC0 asset catalog](skills/gizlet-dev/references/cc0-assets.md) |
 | Build locally and test on handhelds | [Development](skills/gizlet-dev/references/development.md) |
-| Package JS/TS (`runtime-bunjs`), PortMaster, or emulator apps/games, or build a shared runtime (`kind = "runtime"`, Schema 3) | [Shared runtimes guide](skills/gizlet-dev/references/runtimes.md) |
+| Run a JS/TS app, an engine game or emulator homebrew on a shared runtime, or build one | [Shared runtimes guide](skills/gizlet-dev/references/runtimes.md) |
+| Port an existing game or migrate a PortMaster package | [Porting guide](skills/gizlet-dev/references/porting.md) |
+| Ship Gizlet OS, web and optional Mac and Windows packages, with asset slots for `.gzla` packs, optional DLCs and local game data | [Platform guide](skills/gizlet-dev/references/desktop-packages.md) |
 | Publish for browser play (gizlet.io player, GitHub Pages) and optional standalone Mac and Windows installers | [Distribution workflows](skills/gizlet-dev/references/distribution.md) |
 | Read the keyboard and controllers on Windows and macOS with the Launchers' key settings | [Desktop input guide](skills/gizlet-dev/references/desktop-input.md) |
 | Keep music or radio playing after the player goes home on Gizlet OS | [Background audio](skills/gizlet-dev/references/background-audio.md) |

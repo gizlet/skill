@@ -1507,6 +1507,35 @@ class CheckProjectPermissionsTests(unittest.TestCase):
         self.assertIn('a launcher lists the apps with "apps.read"', "\n".join(warnings), out)
 
 
+
+class CheckProjectInputTests(unittest.TestCase):
+    """Apps read their controls through gizlet-device-input, directly or through rayui or game-kit-host."""
+
+    def check(self, cargo_toml):
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, LAUNCHER_TOML.format(permissions=json.dumps(["apps.read", "apps.launch"])))
+            (Path(tmp) / "Cargo.toml").write_text(cargo_toml, encoding="utf-8")
+            subprocess.run(["git", "-C", tmp, "add", "Cargo.toml"], check=True)
+            _, _, warnings, out = run_check(tmp)
+            return [w for w in warnings if "controls through gizlet-device-input" in w], out
+
+    def test_device_input_rayui_and_game_kit_are_accepted_at_any_pin(self):
+        for dependency in (
+            'gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.1.0" }',
+            'rayui = { git = "https://github.com/gizlet/rayui", tag = "v0.9.4" }',
+            'rayui = { git = "https://github.com/gizlet/rayui", rev = "0a83c5f" }',
+            'game-kit-host = { git = "https://github.com/gizlet/game-kit", tag = "v0.3.1", features = ["input"] }',
+        ):
+            warned, out = self.check(f'[package]\nname = "demo"\n\n[dependencies]\n{dependency}\n')
+            self.assertEqual(warned, [], out)
+        warned, out = self.check('[package]\nname = "demo"\n\n[dependencies.rayui]\ngit = "https://github.com/gizlet/rayui"\nbranch = "main"\n')
+        self.assertEqual(warned, [], out)
+
+    def test_an_app_without_device_input_is_warned(self):
+        warned, out = self.check('[package]\nname = "demo"\n\n[dependencies]\nraylib-sys = "5"\n')
+        self.assertEqual(len(warned), 1, out)
+
+
 def run_test_detect_cli(project_dir, scan_path, *extra_args):
     cmd = [sys.executable, str(SCRIPT), "--test-detect", str(scan_path), *extra_args, str(project_dir)]
     return subprocess.run(cmd, capture_output=True, text=True)

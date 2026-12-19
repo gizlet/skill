@@ -10,4 +10,5 @@ Select a small, stylistically consistent set that supports the chosen mechanic o
 | [Kenney Playing Cards Pack](https://kenney.nl/assets/playing-cards-pack) | Standard playing card artwork | Card rules, solitaire, deck prototypes |
 | [0x72 DungeonTileset II](https://0x72.itch.io/dungeontileset-ii) | 16×16 dungeon tiles and animated sprites | Top-down exploration and room puzzles. The art is CC0 and the code has a separate MIT license. |
 | [KayKit Adventurers 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) | Animated low-poly 3D adventurers | Lightweight 3D characters |
+| [Gizlet Models](https://github.com/gizlet/models) | Official CC0 glTF (GLB) and Blender models, from head templates up | Characters and props, ready for raylib's glTF loader |
 | [Poly Haven](https://polyhaven.com/license) | HDRIs, textures, and models | Environment lighting and props. Choose reduced-size textures and models for handheld builds. |
