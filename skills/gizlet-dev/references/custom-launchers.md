@@ -35,7 +35,7 @@ Rules:
 - Restoring and clearing saves, installing and uninstalling wait for the person to confirm on screen, with a key sequence drawn for each request. A wrong answer locks the app out of them until the next boot.
 - Gizlet OS releases from before permissions ignore the field: there the app gets nothing, so say in the README which version it needs.
 
-Give a launcher `subcategories = ["launcher"]` and declare at least `apps.read` and `apps.launch`; the Store lists it with the other home screens, and only such an app is offered as a home launcher.
+Give a launcher `subcategories = ["launcher"]` and declare `apps.read` and `apps.launch`. Only an app with at least one of them is offered as a home launcher, and gizlet.io refuses a release with the `launcher` subcategory and neither. The subcategory puts it on the Launchers shelf, beside apps and services rather than under them: the **Launchers** category in Explore and the **Launchers** card in the handheld's Store and My Pocket, not the Native platform. An app that only reads or starts other apps (a game collection, say) leaves the subcategory out.
 
 ## The host proxy
 
