@@ -1501,10 +1501,15 @@ class CheckProjectPermissionsTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("permissions are for apps; a service cannot ask for them", "\n".join(errors), out)
 
-    def test_a_launcher_without_the_apps_permissions_is_warned(self):
+    def test_a_launcher_without_the_apps_permissions_is_refused(self):
         code, errors, warnings, out = self.check(["status.read"], ["status.read"])
-        self.assertEqual(errors, [], out)
-        self.assertIn('a launcher lists the apps with "apps.read"', "\n".join(warnings), out)
+        self.assertEqual(code, 1, out)
+        self.assertIn('the "launcher" subcategory needs "apps.read"', "\n".join(errors), out)
+
+    def test_a_launcher_with_either_apps_permission_passes(self):
+        for permissions in (["apps.read"], ["apps.launch", "status.read"]):
+            code, errors, _, out = self.check(permissions, permissions)
+            self.assertEqual(errors, [], out)
 
 
 

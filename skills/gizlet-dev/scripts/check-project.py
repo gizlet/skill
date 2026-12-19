@@ -120,6 +120,8 @@ SQUASHFS_MAGIC = b"hsqs"
 BUTTONS = ("dpad", "a", "b", "x", "y", "l", "r", "start", "select")
 BACKGROUNDS = ("audio",)
 # What an app may ask of Gizlet OS once a profile grants it (references/custom-launchers.md).
+# The launcher subcategory and its legacy tags (gizlet/gizlet src/categories.ts LAUNCHER).
+LAUNCHER_TAGS = ("launcher", "launchers", "home-screen")
 PERMISSIONS = ("apps.read", "apps.launch", "status.read", "system.open", "device.control", "fs.external", "saves.manage", "packages.manage")
 TIERS = ("lite", "full")
 LANGUAGES = ("zh-CN",)
@@ -1032,10 +1034,13 @@ def check_permissions(root, spec):
                 elif value in declared[:index]:
                     report("error", "permissions", f'permissions[{index}] "{value}" is listed twice.', PERMISSIONS_DOC)
                     valid = False
-    subcategories = spec.get("subcategories")
-    if kind == "app" and isinstance(subcategories, list) and "launcher" in subcategories and valid:
+    # gizlet.io refuses a launcher (the subcategory, or a legacy tag for it) that cannot be a home
+    # screen, since the Launchers shelf in Explore and on the handheld lists only home screens.
+    classes = spec.get("subcategories") if "subcategories" in spec else spec.get("tags")
+    launcher = isinstance(classes, list) and any(isinstance(c, str) and c.lower() in LAUNCHER_TAGS for c in classes)
+    if kind == "app" and launcher and valid:
         if not {"apps.read", "apps.launch"} & set(declared):
-            report("warn", "permissions", 'a launcher lists the apps with "apps.read" and starts them with "apps.launch"; without either, no profile can choose it as its home screen.', LAUNCHERS)
+            report("error", "permissions", 'the "launcher" subcategory needs "apps.read" (to list the apps) or "apps.launch" (to start them) in permissions; without either, no profile can choose it as its home screen and gizlet.io refuses the release. Add them, or drop the subcategory if the app is not a home screen.', LAUNCHERS)
     if not valid:
         return
     want = sorted(declared)
