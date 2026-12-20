@@ -41,7 +41,7 @@ The [project check](../scripts/check-project.py) reports a missing item as an er
 | --- | --- |
 | `description` | One or two sentences, at most 500 characters, saying what the app is and why to open it. Lead with the experience, not "This app". Put the essential point in the first sentence, since cards cut the rest. |
 | `descriptions` | The same in Simplified Chinese (`zh-CN`), and in other languages the app's UI supports, such as `zh-TW` or `ja`. Add `names` when the name is translated. |
-| `icon` | A full-bleed square, 512×512 or larger, opaque to its edges, with no rounded corners, padding, or shadow. Gizlet crops it to rounded corners, so keep important detail away from the corners. It must read at 64×64. |
+| `icon` | Export a full-bleed square at 512×512 or larger. The Store accepts 256×256, but the project check warns below 512×512. Leave corner rounding to the Launcher. Keep the subject clear at 64×64. |
 | `cover` | Key art at 16:9, 1920×1080 recommended and at least 1280×720. Fill the frame edge to edge, keep the subject central since cards round the corners and small screens scale it down, and avoid small text. It must read at 640×360. Neither a screenshot nor the icon on a plain background. |
 | `screenshots` | Three to eight real 4:3 captures at 1024×768, or a larger 4:3 size such as 1280×960; smaller captures look blurry on the gizlet page: the core screen first, then distinct key screens. Capture a clean, attractive state of the current version, without debug overlays or placeholder data, in one consistent UI language. |
 | `color` | The dominant colour of the cover or icon, as `#RRGGBB`, so the cartridge and page match the art. |
