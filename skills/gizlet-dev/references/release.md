@@ -24,3 +24,28 @@ When the project has no route, ask the user once before the first publication, i
 Recommend publishing from this computer when the user has no GitHub account or `bash scripts/github-ready.sh` does not pass. Tell the user the gizlet keeps the route they choose: the Store registers its `id` on that route, so it cannot move to the other one later.
 
 Record the choice and do not ask again. On the local route, `gizlet-publish.py create` records it by writing `hosted` into `gizlet.toml`; on the GitHub route, the Store CI workflow records it. Until the project has either, keep the choice with the confirmed goal in `README.md` or `AGENTS.md`, so later sessions do not ask again. Then follow [release-local.md](release-local.md) or [release-github.md](release-github.md).
+
+## Prepare the packages
+
+1. Check tracked files for secrets and confirm the project can redistribute the assets it ships. Review the [Store listing](store-listing.md) and [card art](design.md#store-card-art).
+2. For [asset slots](desktop-packages.md#shared-asset-packs), test any detection rules against representative files with `gizlet-publish.py test-detect SCAN_PATH`. Run `gizlet-publish.py pack-assets` once for downloadable packs unless the upload will reuse them. Local-only slots stay on the player's device.
+3. Build each [declared target and tier](desktop-packages.md) with `./scripts/dev.sh package`. Check the packages in `dist/` against `gizlet.toml` with [check-project.py](../scripts/check-project.py) and fix any errors before publishing.
+
+## Verify a release
+
+Use the Store key (`gizlet.io/OWNER/SLUG` or `github.com/OWNER/REPO`) and the exact tag from the upload or workflow. Choose `dev` or `stable` explicitly. A stable release can point to a tag ending in `-dev.N`.
+
+```sh
+key='gizlet.io/OWNER/SLUG'
+tag='v0.1.0-dev.1'
+channel=dev  # dev or stable
+base="https://gizlet.io/api/v1/gizlets/$key"
+curl -fsS "$base/releases/$tag"
+curl -fsS "$base/install?target=aarch64-unknown-linux-gnu&tier=lite&split=2&channel=$channel"
+```
+
+1. Check that the release reports `status` as `ready`.
+2. Repeat the install query for each target and tier you shipped. Compare `tag` with the expected [channel release](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md#channels). The `dev` channel selects the highest ready version. A target missing from a release can still resolve to an older build.
+3. Report visibility (`listed`, `published`, `unpublished` or `blocked`) separately from the install result.
+
+`split=2` requests support for [shared packs and asset slots](desktop-packages.md#shared-asset-packs). Omitting it can cause `409 launcher_upgrade_required` even when the release is ready.
