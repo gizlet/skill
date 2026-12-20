@@ -2459,7 +2459,7 @@ def parser():
     upload.add_argument("--reuse-assets", action="store_true", help="reuse shared .gzla asset packs from the previous ready release when available")
     stable = commands.add_parser("stable", parents=[shared], help="point the stable channel at a ready build (instant switch or rollback)")
     stable.add_argument("--tag", metavar="TAG", help="release tag to point stable at (e.g. v0.2.4-dev.53)")
-    stable.add_argument("--build", type=int, metavar="N", help="build number to point stable at (default: latest ready dev build)")
+    stable.add_argument("--build", type=int, metavar="N", help="build number to promote or restore. If neither selector is given, use a ready latest build or the first promotable ready build")
     commands.add_parser("status", parents=[shared], help="show stable pointer, dev release and builds, or list your hosted gizlets")
     commands.add_parser("logout", parents=[shared], help="forget the stored token")
     return main_parser

@@ -12,7 +12,7 @@ Follow the skill entry point's project repository check first. Reuse the existin
 
 Point the GitHub repository's Website URL (`homepage`) at its canonical `gizlet.io` share page, `https://gizlet.io/github.com/<owner>/<repo>` in lower case (always `gizlet.io`, not a mirror). When reusing or connecting an existing repository, check `gh repo view OWNER/REPO --json homepageUrl --jq .homepageUrl`; if it is empty or points to an outdated `gizlet.io` path, update it with `gh repo edit OWNER/REPO --homepage https://gizlet.io/github.com/<owner>/<repo>`. Confirm with the owner before replacing a different non-`gizlet.io` URL.
 
-For a private repo, the owner needs to grant the [gizlet-bot GitHub App](https://github.com/apps/gizlet-bot) access to that specific repository. The Store will serve its published package, including for private source repos.
+For a private repo, the owner needs to grant the [Gizlet GitHub App](https://github.com/apps/gizlet) access to that specific repository. The Store will serve its published package, including for private source repos.
 
 ## Build and release
 

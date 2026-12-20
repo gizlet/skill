@@ -13,7 +13,7 @@ Run it from the project directory, the one with `gizlet.toml`, calling the scrip
 | `pack-assets` | Build downloadable `.gzla` packs in `dist/`. Use `--source NAME=DIR` for a custom directory or root mount and `--json` for [packaging scripts](desktop-packages.md#shared-asset-packs). |
 | `test-detect SCAN_PATH` | Test local asset rules offline against a directory, file or ZIP. Use `--slot NAME` to narrow the check. Every tested slot must match at least once. |
 | `upload [--dist DIR] [--reuse-art] [--reuse-assets]` | Submit the packages and wait for Store checks. The reuse flags take artwork or downloadable packs from the latest ready release. Missing files may also be reused, so check that changed assets are present before uploading. |
-| `stable [--tag TAG \| --build N]` | Select a ready release for the stable channel. The default is the latest ready development build. |
+| `stable [--tag TAG \| --build N]` | Select a ready release. Without a selector, the tool looks for a ready `latest` build, then the first promotable ready build. That can be the previous stable release. |
 | `status` | Shows `stable_tag`, `previous_stable_tag`, `dev`, `next_build`, the bound repository (for hosted gizlets) and every build, with the error of a failed one. Outside a project (without `--repo`), lists the account's hosted gizlets. |
 | `logout` | Forgets the token. |
 
@@ -43,7 +43,7 @@ Before rolling back, run `status` and check that the previous build is still ava
 
 1. [Prepare the packages](release.md#prepare-the-packages). A hosted project needs no Store CI workflow. For a desktop target you cannot build here, copy its package from a compatible host into `dist/`.
 2. Run `upload` with every declared `.gzl` and the downloadable `.gzla` packs. If the hosted packs are unchanged, skip rebuilding them and use `upload --reuse-assets`. The tool stamps the resolved asset metadata and version in the packages before sending them. Report the build number, tag, platforms and links.
-3. When the user requests a stable release, run `stable` for the latest ready build or select a specific build with `stable --tag TAG` or `stable --build N`.
+3. When the user requests a stable release, confirm the tested build in `status` and select it with `stable --tag TAG` or `stable --build N`.
 
 ## Verify and recover
 
