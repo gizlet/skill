@@ -21,6 +21,7 @@ learning = "Learning"
 utility = "Utilities"
 developer = "Developer tools"
 launcher = "Launchers"
+installer = "Installers"
 
 [service]
 network = "Network & remote"

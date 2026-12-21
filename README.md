@@ -41,7 +41,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | Publish for browser play (gizlet.io player, GitHub Pages) and optional standalone Mac and Windows installers | [Distribution workflows](skills/gizlet-dev/references/distribution.md) |
 | Read the keyboard and controllers on Windows and macOS with the Launchers' key settings | [Desktop input guide](skills/gizlet-dev/references/desktop-input.md) |
 | Keep music or radio playing after the player goes home on Gizlet OS | [Background audio](skills/gizlet-dev/references/background-audio.md) |
-| Build a custom home launcher, or an app that asks Gizlet OS for its apps, status, files or saves | [Custom launchers](skills/gizlet-dev/references/custom-launchers.md) and the [launcher sample](skills/gizlet-dev/assets/launcher-sample/) |
+| Build a custom home launcher, a handheld Store installer, or an app that asks Gizlet OS for its apps, status, files, saves, asset scans, or Store installs | [Custom launchers](skills/gizlet-dev/references/custom-launchers.md) and the [launcher sample](skills/gizlet-dev/assets/launcher-sample/) |
 | Diagnose stutter or optimize a slow interaction | [Performance guide](skills/gizlet-dev/references/performance.md) |
 | Check an existing repository, fix what breaks the conventions, upgrade it, and publish | [Check and fix guide](skills/gizlet-dev/references/migration.md) and [release guide](skills/gizlet-dev/references/release.md) |
 | Publish from your computer with only a Gizlet account, or from GitHub with GitHub Actions | [Release guide](skills/gizlet-dev/references/release.md): [from this computer](skills/gizlet-dev/references/release-local.md) or [with GitHub](skills/gizlet-dev/references/release-github.md) |

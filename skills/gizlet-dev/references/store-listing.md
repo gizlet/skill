@@ -15,7 +15,7 @@ The listing is the first thing players see, on screens from the handheld's 640×
 | `about` | The long description on the gizlet page. |
 | `controls` | The gizlet page and the handheld Store's detail view. |
 | `background` | A **Background audio** badge on the gizlet page, for an app that keeps playing after the player goes home. See [Background audio](background-audio.md). |
-| `permissions` | A **Permissions** card on the gizlet page, listing what the app may ask of Gizlet OS once a profile grants it, before anyone installs it. A home screen also takes the `launcher` subcategory. See [Custom launchers](custom-launchers.md). |
+| `permissions` | A **Permissions** card on the gizlet page, listing what the app may ask of Gizlet OS once a profile grants it, before anyone installs it. A home screen also takes the `launcher` subcategory; a handheld Store installer takes the `installer` subcategory. See [Custom launchers](custom-launchers.md). |
 
 ## Classification
 
@@ -24,6 +24,8 @@ When creating or updating Store metadata, classify the project from its README a
 Set `subcategories` to the distinct, relevant IDs from the matching `game`, `app`, or `service` group. Use the exact lowercase IDs and write `subcategories = []` if the main group is the only accurate classification. The [complete subcategory catalog](subcategories.toml) pairs each ID with its Explore label.
 
 For a learning app, use `category = "app"` and include `"learning"` in `subcategories`. When updating an older listing, convert its `learning` category or `education` subcategory to this form.
+
+For a handheld Store installer, use `kind = "app"`, `category = "app"`, `platform = "native"`, and `subcategories = ["installer"]` (typically paired with `permissions = ["apps.read", "apps.launch", "assets.scan", "store.install"]`). The `installer` subcategory puts the app on the handheld Store's **Installers** shelf and keeps it out of Web Explore's default listing (see [Store installers](custom-launchers.md#store-installers)).
 
 Use `subcategories` for newly authored metadata. When updating a project that uses legacy `tags`, review the old tags alongside the app's current features, select the matching canonical IDs, then remove the deprecated field. For example, use `puzzle` for a puzzle game previously tagged `logic`.
 

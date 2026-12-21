@@ -67,7 +67,7 @@ A music, radio or podcast app can keep playing after the player goes home on Giz
 
 ### Custom launchers
 
-An app can be a profile's home screen on Gizlet OS, or ask the system for its apps, status, files, saves or packages. Declare `permissions` in `gizlet.toml`, copy them into each package's `manifest.json`, and talk to the host proxy in `GIZLET_HOST_SOCK`, as the [custom launchers guide](custom-launchers.md) describes; the [launcher sample](../assets/launcher-sample/) is a minimal one in Rust and raylib.
+An app can be a profile's home screen or a handheld Store installer on Gizlet OS, or ask the system for its apps, status, files, saves, packages, asset scans, or Store installs. Declare `permissions` in `gizlet.toml`, copy them into each package's `manifest.json`, and talk to the host proxy in `GIZLET_HOST_SOCK`, as the [custom launchers guide](custom-launchers.md) describes; the [launcher sample](../assets/launcher-sample/) is a minimal one in Rust and raylib.
 
 ## Playable or usable on device
 

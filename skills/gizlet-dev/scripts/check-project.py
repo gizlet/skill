@@ -122,7 +122,18 @@ BACKGROUNDS = ("audio",)
 # What an app may ask of Gizlet OS once a profile grants it (references/custom-launchers.md).
 # The launcher subcategory and its legacy tags (gizlet/gizlet src/categories.ts LAUNCHER).
 LAUNCHER_TAGS = ("launcher", "launchers", "home-screen")
-PERMISSIONS = ("apps.read", "apps.launch", "status.read", "system.open", "device.control", "fs.external", "saves.manage", "packages.manage")
+PERMISSIONS = (
+    "apps.read",
+    "apps.launch",
+    "status.read",
+    "system.open",
+    "device.control",
+    "fs.external",
+    "saves.manage",
+    "packages.manage",
+    "assets.scan",
+    "store.install",
+)
 TIERS = ("lite", "full")
 LANGUAGES = ("zh-CN",)
 DESKTOP_TARGETS = {
@@ -703,6 +714,16 @@ def all_runner_packages(spec):
     )
 
 
+def is_installer(spec):
+    subcategories = spec.get("subcategories")
+    return (
+        spec.get("kind", "app") == "app"
+        and spec.get("category", "app") == "app"
+        and isinstance(subcategories, list)
+        and "installer" in subcategories
+    )
+
+
 def check_platforms(spec):
     packages = spec.get("packages")
     if not isinstance(packages, list):
@@ -710,7 +731,7 @@ def check_platforms(spec):
     targets = {package.get("target") for package in packages if isinstance(package, dict)}
     if not any(isinstance(target, str) and target.startswith("aarch64-unknown-linux-") for target in targets):
         report("error", "platforms", "gizlet.toml declares no Gizlet OS package (aarch64-unknown-linux-gnu).", DESKTOP)
-    if spec.get("kind", "app") != "app" or all_runner_packages(spec):
+    if spec.get("kind", "app") != "app" or all_runner_packages(spec) or is_installer(spec):
         return
     if "wasm32-unknown-emscripten" not in targets:
         report("warn", "platforms", "gizlet.toml declares no web package (wasm32-unknown-emscripten), so nobody can try the app at gizlet.io before installing; add one or state in the README why it cannot run in a browser.", WEB)

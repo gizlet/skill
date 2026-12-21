@@ -1511,6 +1511,138 @@ class CheckProjectPermissionsTests(unittest.TestCase):
             code, errors, _, out = self.check(permissions, permissions)
             self.assertEqual(errors, [], out)
 
+    def test_all_ten_permissions_and_portmaster_platform_are_supported(self):
+        spec = importlib.util.spec_from_file_location("check_project_perms_mod", SCRIPT)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        expected_permissions = (
+            "apps.read",
+            "apps.launch",
+            "status.read",
+            "system.open",
+            "device.control",
+            "fs.external",
+            "saves.manage",
+            "packages.manage",
+            "assets.scan",
+            "store.install",
+        )
+        self.assertEqual(mod.PERMISSIONS, expected_permissions)
+        self.assertIn("portmaster", mod.GAME_PLATFORMS)
+
+        declared = list(expected_permissions)
+        code, errors, warnings, out = self.check(declared, list(reversed(declared)))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(errors, [], out)
+        self.assertEqual([w for w in warnings if " permissions " in w], [], out)
+
+        code, errors, _, out = self.check(["apps.read", "assets.write"], build=False)
+        self.assertEqual(code, 1, out)
+        joined = "\n".join(errors)
+        self.assertIn("assets.scan, store.install", joined, out)
+
+    def test_store_installer_passes_with_zero_errors_and_warnings(self):
+        installer_toml = """\
+id = "io.gizlet.installer-port"
+name = "Port Installer"
+version = "0.1.0"
+kind = "app"
+category = "app"
+subcategories = ["installer"]
+platform = "native"
+permissions = ["apps.read", "apps.launch", "assets.scan", "store.install"]
+description = "Scans local storage for port game data and installs matching Gizlet Store shells on Gizlet OS."
+color = "#2d5a7b"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[descriptions]
+zh-CN = "扫描本地存储中的移植游戏数据，并在质子 OS 上安装对应的商店游戏壳。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Install or launch"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/installer"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, installer_toml)
+            write_gzl(
+                tmp,
+                "io.gizlet.installer-port-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 3,
+                    "kind": "app",
+                    "platform": "native",
+                    "id": "io.gizlet.installer-port",
+                    "name": "Port Installer",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/installer",
+                    "permissions": ["store.install", "assets.scan", "apps.launch", "apps.read"],
+                },
+                {"bin/installer": b"\x7fELF"},
+            )
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+            # Mismatched assets.scan / store.install between gizlet.toml and manifest.json must fail.
+            write_gzl(
+                tmp,
+                "io.gizlet.installer-port-0.1.0-aarch64-unknown-linux-gnu-lite.gzl",
+                {
+                    "schema": 3,
+                    "kind": "app",
+                    "platform": "native",
+                    "id": "io.gizlet.installer-port",
+                    "name": "Port Installer",
+                    "version": "0.1.0",
+                    "runtime": 1,
+                    "target": "aarch64-unknown-linux-gnu",
+                    "tier": "lite",
+                    "entry": "bin/installer",
+                    "permissions": ["apps.read", "apps.launch"],
+                },
+                {"bin/installer": b"\x7fELF"},
+            )
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            self.assertIn("assets.scan", "\n".join(errors), out)
+            self.assertIn("store.install", "\n".join(errors), out)
+
+    def test_installer_subcategory_is_app_only(self):
+        game_toml = LAUNCHER_TOML.replace('category = "app"\nsubcategories = ["launcher"]\n', 'category = "game"\nsubcategories = ["installer"]\n')
+        code, errors, _, out = self.check(["assets.scan", "store.install"], build=False, toml=game_toml)
+        self.assertEqual(code, 1, out)
+        self.assertIn("subcategories[0] must be one of", "\n".join(errors), out)
+        self.assertIn("for game", "\n".join(errors), out)
+
+        svc_toml = LAUNCHER_TOML.replace(
+            'kind = "app"\ncategory = "app"\nsubcategories = ["launcher"]\n',
+            'kind = "service"\nsubcategories = ["installer"]\n',
+        ).replace('entry = "bin/arcade-hall"\n', 'entry = "bin/arcade-hall"\nsettings = "bin/settings"\n')
+        code, errors, _, out = self.check(["assets.scan"], build=False, toml=svc_toml)
+        self.assertEqual(code, 1, out)
+        joined = "\n".join(errors)
+        self.assertIn("subcategories[0] must be one of", joined, out)
+        self.assertIn("for service", joined, out)
+        self.assertIn("permissions are for apps; a service cannot ask for them", joined, out)
+
 
 
 class CheckProjectInputTests(unittest.TestCase):

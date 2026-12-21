@@ -41,7 +41,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | 发布网页端试玩（gizlet.io 播放器、GitHub Pages）及可选的 Mac / Windows 独立安装包 | [跨平台发布指南](skills/gizlet-dev/references/distribution.md) |
 | 在 Windows 和 macOS 上读取键盘和手柄，并遵循 Launcher 的按键设置 | [桌面输入指南](skills/gizlet-dev/references/desktop-input.md) |
 | 在 Gizlet OS 上回到主页后，让音乐、电台继续播放 | [后台播放指南](skills/gizlet-dev/references/background-audio.md) |
-| 做自定义主屏启动器，或让应用向 Gizlet OS 申请应用列表、状态、文件、存档等权限 | [自定义启动器指南](skills/gizlet-dev/references/custom-launchers.md)与[启动器样板](skills/gizlet-dev/assets/launcher-sample/) |
+| 做自定义主屏启动器、掌机商店安装器，或让应用向 Gizlet OS 申请应用列表、状态、文件、存档、资源扫描或商店安装等权限 | [自定义启动器指南](skills/gizlet-dev/references/custom-launchers.md)与[启动器样板](skills/gizlet-dev/assets/launcher-sample/) |
 | 定位卡顿，优化掉帧或响应慢的操作 | [性能优化指南](skills/gizlet-dev/references/performance.md) |
 | 检查现有仓库、修复不符合规范的部分、升级并发布 | [检查与修复指南](skills/gizlet-dev/references/migration.md)、[发布指南](skills/gizlet-dev/references/release.md) |
 | 只用 Gizlet 账号从本机直接发布，或通过 GitHub Actions 发布 | [发布指南](skills/gizlet-dev/references/release.md)：[本机直接发布](skills/gizlet-dev/references/release-local.md)或[用 GitHub 发布](skills/gizlet-dev/references/release-github.md) |
