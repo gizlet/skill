@@ -25,17 +25,35 @@ permissions = ["apps.read", "apps.launch", "status.read", "system.open"]
 | `fs.external` | Manage files on the TF2 card and USB drives: list, stat, make folders, copy, move, delete |
 | `saves.manage` | Back up any app's saves in the current profile as a zip in `/home`, restore one, clear them |
 | `packages.manage` | See storage use, install a `.gzl` from `/home` or the TF2 card, uninstall apps |
+| `assets.scan` | Inspect mounted storage volumes and their L1 file index status, refresh a volume's L1 index on demand, and run stateless in-memory rule matching against L1 using a read-only rules file inside the app directory (up to 2 MiB; zero writes to L2/L3) |
+| `store.install` | Queue one or more Store packages (and their required runtimes) sequentially via `store_jobs` after a single on-screen confirmation dialog |
 
 Rules:
 
 - Only `kind = "app"` declares them, each once. The Store fails a release whose `manifest.json` lists a different set, and Gizlet OS refuses a package that names an unknown permission or one twice. `scripts/check-project.py` checks both.
 - Declare only what the app uses: the person sees the list on its Store page before installing, and turns each on in the app's details.
-- Installing grants nothing. Choosing an app as the home launcher turns on what it declares except `fs.external`, `saves.manage` and `packages.manage`. A permission a new version adds starts off.
-- Kids mode never gives `fs.external`, `saves.manage` or `packages.manage`, and keeps media and download controls; its launcher opens only the apps the parent allowed and only `home`, `profiles` and `power`.
-- Restoring and clearing saves, installing and uninstalling wait for the person to confirm on screen, with a key sequence drawn for each request. A wrong answer locks the app out of them until the next boot.
+- Installing grants nothing. Choosing an app as the home launcher turns on what it declares except `fs.external`, `saves.manage`, `packages.manage`, `assets.scan` and `store.install`. A permission a new version adds starts off.
+- Kids mode never gives `fs.external`, `saves.manage`, `packages.manage`, `assets.scan` or `store.install`, and keeps media and download controls; its launcher opens only the apps the parent allowed and only `home`, `profiles` and `power`.
+- Restoring and clearing saves, installing (`packages.install_local` and `store.install`) and uninstalling wait for the person to confirm on screen, with a key sequence drawn for each request. For `store.install`, both single and batch installs show one confirmation dialog (with the count, total download size and required runtimes) and then queue sequentially in `store_jobs`. A wrong answer locks the app out of them until the next boot.
 - Gizlet OS releases from before permissions ignore the field: there the app gets nothing, so say in the README which version it needs.
 
 Give a launcher `subcategories = ["launcher"]` and declare `apps.read` and `apps.launch`. Only an app with at least one of them is offered as a home launcher, and gizlet.io refuses a release with the `launcher` subcategory and neither. The subcategory puts it on the Launchers shelf, beside apps and services rather than under them: the **Launchers** category in Explore and the **Launchers** card in the handheld's Store and My Pocket, not the Native platform. An app that only reads or starts other apps (a game collection, say) leaves the subcategory out.
+
+### Store installers
+
+A handheld Store installer scans local storage for user-supplied game data (ports or ROMs) and installs the matching Gizlet Store game shells on Gizlet OS. Give it `kind = "app"`, `category = "app"`, `subcategories = ["installer"]`, and `platform = "native"`, alongside the permissions it uses:
+
+```toml
+kind = "app"
+category = "app"
+subcategories = ["installer"]
+platform = "native"
+permissions = ["apps.read", "apps.launch", "assets.scan", "store.install"]
+```
+
+- **Handheld Store shelf:** `subcategories = ["installer"]` places the app on the handheld Store's dedicated **Installers** shelf (and All), rather than Apps or Native. It is hidden from Web Explore's default listing (direct links and explicit `category=installer` queries still work) and from My Pocket's platform cards, and it ships only a Gizlet OS package (`aarch64-unknown-linux-gnu`; no web package warning from `check-project.py`).
+- **Stateless L1 scanning (`assets.scan`):** bundle a read-only rules JSON (for example `rules/asset-rules.json`, schema 1, at most 2 MiB) inside the app directory and pass its relative `rules_path` to `assets.scan`. Gizlet OS evaluates it strictly in memory against the L1 `VolumeFileIndex` and returns redacted relative display paths and volume labels — never host mount prefixes. It performs zero writes to L2 (`asset-rules.json` / `asset-index.json`) or L3 (`asset-bindings.json`), so uninstalling an installer leaves zero system state behind.
+- **Confirmed Store installs (`store.install`):** pass one or more Store source keys in `repos` (and optional `channel`) to `store.install`. After one on-screen confirmation dialog, Gizlet OS queues them sequentially in `store_jobs` (pulling any required runtimes automatically; progress and cancellation use `downloads.list` and `downloads.cancel`). When each app finishes installing, Gizlet OS runs a single-app match against L1 into L3 `asset-bindings.json` so the installed game is ready to launch immediately. Direct `kind = "runtime"` installs, invalid repo keys, and kids-mode requests are refused.
 
 ## The host proxy
 
@@ -65,6 +83,8 @@ When the app runs with a permission, or as a launcher, `GIZLET_HOST_SOCK` names 
 | `fs.external.volumes`, `.ls`, `.stat`, `.mkdir`, `.copy`, `.move`, `.rm` | `fs.external` | `volume` (such as `tf2`) and paths relative to it; `overwrite`, `recursive` |
 | `saves.list`, `.export`, `.import`, `.clear` | `saves.manage` | `app_id`; `dest_in_home`, `src_in_home` (a zip under `/home`) |
 | `packages.storage`, `.install_local`, `.uninstall` | `packages.manage` | `source` (`home`, or `external` with `volume`) and `path`; `id` |
+| `assets.volumes`, `assets.refresh_index`, `assets.scan` | `assets.scan` | `assets.volumes`: `{}`; `assets.refresh_index`: `volume`, `mode` (`"fast"` \| `"deep"`); `assets.scan`: `rules_path` (relative path inside app dir; rejects absolute paths, `..`, escaping symlinks, and files > 2 MiB), optional `volume` (omit to scan all indexed volumes), `mode` (`"fast"` \| `"deep"`). Stateless L1 match in memory; zero writes to L2/L3 |
+| `store.install` | `store.install` | `repos` (Store source keys such as `gizlet.io/owner/slug` or `github.com/owner/repo`), optional `channel` (`"stable"` \| `"dev"`). One confirmation dialog, queued sequentially in `store_jobs`; kids-mode blocked |
 
 Events: `status.changed`, `downloads.changed` and `now_playing.changed` with `status.read`; and `session.handoff`, with the `next` program and `grace_ms`, when the screen is about to go to another program.
 
@@ -89,7 +109,7 @@ Updates happen in the built-in Launcher, never in place: the package manager doe
 ## Sound and the Store
 
 - **Music on the home screen.** Connect to `/run/gizlet/app.sock`, as every app may, and lower or stop the launcher's music while the system UI says `other-audio on`: something the person sent to the background is playing. rayui apps have `rayui::media::other_audio_playing()`. See [background audio](background-audio.md).
-- **Browsing the Store** needs no permission. `gizlet network site` prints the origin the device uses (gizlet.io, or the official mirror its region picked); its public API lists and searches gizlets as in the [Store API](https://github.com/gizlet/gizlet#api). Install with `system.open("store/detail/KEY")`, or `gizlet store install LINK`, which asks the person on screen first.
+- **Browsing the Store** needs no permission. `gizlet network site` prints the origin the device uses (gizlet.io, or the official mirror its region picked); its public API lists and searches gizlets as in the [Store API](https://github.com/gizlet/gizlet#api). Install with `system.open("store/detail/KEY")`, `gizlet store install LINK`, or (for apps granted `store.install`, such as Store installers) `store.install`, each of which asks the person on screen first.
 
 ## Testing
 
