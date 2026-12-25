@@ -37,7 +37,8 @@ The MBR disk signature names the image's SoC family:
 | --- | --- |
 | `36335030` | `rk3326` |
 | `33353636` | `rk3566` |
-| `48373030` | `h700` or `h700-lpddr3` |
+| `48373030` | `h700` (LPDDR4) |
+| `48373033` | `h700-lpddr3` (LPDDR3) |
 | `41313333` | `a133` |
 
 ## Interpret the evidence
