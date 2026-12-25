@@ -66,7 +66,18 @@ def _load_asset_detect():
     return module
 
 
+def _load_store_art():
+    helper_path = Path(__file__).resolve().parent / "store_art.py"
+    spec = importlib.util.spec_from_file_location("gizlet_store_art", helper_path)
+    if spec is None or spec.loader is None:
+        sys.exit(f"gizlet-publish.py could not load {helper_path}.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 asset_detect = _load_asset_detect()
+store_art = _load_store_art()
 
 DEFAULT_SITE = "https://gizlet.io"
 CLIENT_ID = "gizlet-publish"
@@ -1840,6 +1851,7 @@ def cmd_test_detect(session: Session, args):
 def prepare_art(project: Project, art_paths: list[str], reusable: set[str], *, reuse_art: bool) -> tuple[list[dict], dict[str, RawBlob]]:
     entries: list[dict] = []
     blobs: dict[str, RawBlob] = {}
+    roles_by_path = store_art.store_art_roles(project.spec)
     for relative in art_paths:
         if not canonical(relative):
             raise Failure(f"gizlet.toml names {relative!r}, which is not a path inside the project; fix it.")
@@ -1848,6 +1860,11 @@ def prepare_art(project: Project, art_paths: list[str], reusable: set[str], *, r
             entries.append({"path": relative, "reuse": True})
             continue
         if path.is_file():
+            roles = roles_by_path.get(relative)
+            if roles:
+                _, art_errors = store_art.validate_image_file(relative, path, roles)
+                if art_errors:
+                    raise Failure(f"{art_errors[0]} Run scripts/prepare-art.py to generate and check Store art.")
             blob = RawBlob(path, relative, relative=relative)
             entries.append({"path": relative, "size": blob.size, "sha256": blob.sha256})
             blobs.setdefault(blob.sha256, blob)
@@ -2166,6 +2183,9 @@ def cmd_upload(session: Session, args):
         raise Failure(
             f"gizlet.toml version {version_in_toml!r} must be a plain release version without '-' or '+', such as 0.2.4."
         )
+    _, device_errors = store_art.validate_device_table(project.spec)
+    if device_errors:
+        raise Failure(device_errors[0])
     session.token()
     inspected = session.json("POST", "/api/v1/hosted/inspect", {"gizlet_toml": project.text}, auth=False)
     art_paths = list(inspected.get("files") or [])

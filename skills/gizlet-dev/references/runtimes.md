@@ -54,6 +54,15 @@ icon = "store/icon.png"
 cover = "store/cover.jpg"
 screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
 
+[device]
+icon = "store/device/icon-128.png"
+cover = "store/device/cover-640x360.png"
+screenshots = [
+  "store/device/screenshot-1-640x480.png",
+  "store/device/screenshot-2-640x480.png",
+  "store/device/screenshot-3-640x480.png",
+]
+
 [descriptions]
 zh-CN = "基于质子 OS 共享 Bun 运行时的轻量 JavaScript/TypeScript 掌机工具。"
 
@@ -99,6 +108,15 @@ runtime = 1
 icon = "store/icon.png"
 cover = "store/cover.jpg"
 screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+[device]
+icon = "store/device/icon-128.png"
+cover = "store/device/cover-640x360.png"
+screenshots = [
+  "store/device/screenshot-1-640x480.png",
+  "store/device/screenshot-2-640x480.png",
+  "store/device/screenshot-3-640x480.png",
+]
 
 [descriptions]
 zh-CN = "使用质子 OS 直跑 Godot 4 运行时打包的原创平台跳跃游戏。"

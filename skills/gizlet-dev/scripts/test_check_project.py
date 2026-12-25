@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 import zipfile
@@ -18,16 +19,28 @@ import zlib
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "check-project.py"
+PREPARE_ART = Path(__file__).resolve().parent / "prepare-art.py"
 
 
-def make_png(width, height):
-    """Build a minimal opaque RGB PNG of the given dimensions."""
+def make_png(width, height, *, rgba_corner_alpha=None):
+    """Build a minimal RGB (or RGBA with transparent corners) PNG of the given dimensions."""
     def chunk(kind, data):
         crc = zlib.crc32(kind + data) & 0xFFFFFFFF
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
 
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    raw = b"".join(b"\x00" + b"\x20\x40\x60" * width for _ in range(height))
+    if rgba_corner_alpha is None:
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        raw = b"".join(b"\x00" + b"\x20\x40\x60" * width for _ in range(height))
+    else:
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+        rows = []
+        for y in range(height):
+            row = bytearray(b"\x00")
+            for x in range(width):
+                a = rgba_corner_alpha if (x in (0, width - 1) and y in (0, height - 1)) else 255
+                row.extend((0x20, 0x40, 0x60, a))
+            rows.append(bytes(row))
+        raw = b"".join(rows)
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", ihdr)
@@ -36,9 +49,25 @@ def make_png(width, height):
     )
 
 
+def make_jpeg(width, height):
+    """Build a minimal valid baseline JPEG header with SOF0 dimensions."""
+    sof0 = struct.pack(">BHHBB", 8, height, width, 1, 1) + b"\x11\x00"
+    return (
+        b"\xff\xd8"
+        + b"\xff\xc0"
+        + struct.pack(">H", len(sof0) + 2)
+        + sof0
+        + b"\xff\xd9"
+    )
+
+
 ICON_PNG = make_png(512, 512)
 COVER_PNG = make_png(1280, 720)
 SHOT_PNG = make_png(1024, 768)
+PATTERN_PNG = make_png(256, 256)
+DEVICE_ICON_PNG = make_png(128, 128)
+DEVICE_COVER_PNG = make_png(640, 360)
+DEVICE_SHOT_PNG = make_png(640, 480)
 
 WORKFLOW = """\
 name: Store CI
@@ -66,12 +95,36 @@ jobs:
 """
 
 
-def init_project(root, toml_text, *, dev_sh="#!/bin/sh\n# run build test package\n", with_art=True):
+def _with_default_device_table(toml_text):
+    try:
+        parsed = tomllib.loads(toml_text)
+    except tomllib.TOMLDecodeError:
+        return toml_text
+    if "device" in parsed:
+        return toml_text
+    lines = []
+    if isinstance(parsed.get("icon"), str) and parsed["icon"]:
+        lines.append('icon = "store/device/icon-128.png"')
+    if isinstance(parsed.get("cover"), str) and parsed["cover"]:
+        lines.append('cover = "store/device/cover-640x360.png"')
+    shots = parsed.get("screenshots")
+    if isinstance(shots, list) and shots:
+        dev_shots = ", ".join(f'"store/device/screenshot-{i}-640x480.png"' for i in range(1, len(shots) + 1))
+        lines.append(f"screenshots = [{dev_shots}]")
+    if not lines:
+        return toml_text
+    block = "\n[device]\n" + "\n".join(lines) + "\n"
+    return toml_text.rstrip() + "\n" + block
+
+
+def init_project(root, toml_text, *, dev_sh="#!/bin/sh\n# run build test package\n", with_art=True, auto_device_art=True):
     root = Path(root)
     (root / "README.md").write_text("# Demo\n", encoding="utf-8")
     (root / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
     (root / "LICENSE").write_text("MIT\n", encoding="utf-8")
     (root / ".gitignore").write_text("dist/\n", encoding="utf-8")
+    if with_art and auto_device_art:
+        toml_text = _with_default_device_table(toml_text)
     (root / "gizlet.toml").write_text(toml_text, encoding="utf-8")
 
     scripts = root / "scripts"
@@ -89,8 +142,16 @@ def init_project(root, toml_text, *, dev_sh="#!/bin/sh\n# run build test package
         store.mkdir(exist_ok=True)
         (store / "icon.png").write_bytes(ICON_PNG)
         (store / "cover.png").write_bytes(COVER_PNG)
+        (store / "pattern.png").write_bytes(PATTERN_PNG)
         for idx in (1, 2, 3):
             (store / f"s{idx}.png").write_bytes(SHOT_PNG)
+        if auto_device_art:
+            device_dir = store / "device"
+            device_dir.mkdir(exist_ok=True)
+            (device_dir / "icon-128.png").write_bytes(DEVICE_ICON_PNG)
+            (device_dir / "cover-640x360.png").write_bytes(DEVICE_COVER_PNG)
+            for idx in (1, 2, 3):
+                (device_dir / f"screenshot-{idx}-640x480.png").write_bytes(DEVICE_SHOT_PNG)
         (store / "about.en.md").write_text("About\n", encoding="utf-8")
         (store / "about.zh-CN.md").write_text("简介\n", encoding="utf-8")
 
@@ -2424,6 +2485,137 @@ class CheckProjectSchema5Tests(unittest.TestCase):
                     gba_dir / "恶魔城.zip",
                 )
                 self.assertEqual(report_capped["slots"][0]["matches"], [])
+
+
+class CheckProjectStoreArtTests(unittest.TestCase):
+    BASE_TOML = """\
+id = "dev.example.art-demo"
+name = "Art Demo"
+version = "1.0.0"
+kind = "app"
+category = "game"
+subcategories = ["arcade"]
+description = "A handheld arcade game exercising dual-slot web and device Store art checks."
+color = "#2d5a7b"
+runtime = 1
+icon = "store/icon.png"
+cover = "store/cover.png"
+pattern = "store/pattern.png"
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png"]
+
+{device_section}
+[descriptions]
+zh-CN = "用于测试双槽位网页与掌机商店图片校验的示例街机游戏。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[controls]]
+button = "a"
+action = "Action"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+runner = "github.com/gizlet/runtime-bunjs"
+entry = "index.js"
+"""
+
+    VALID_DEVICE = """\
+[device]
+icon = "store/device/icon-128.png"
+cover = "store/device/cover-640x360.png"
+screenshots = [
+  "store/device/screenshot-1-640x480.png",
+  "store/device/screenshot-2-640x480.png",
+  "store/device/screenshot-3-640x480.png",
+]
+"""
+
+    def _write_device_pngs(self, root, *, icon=DEVICE_ICON_PNG, cover=DEVICE_COVER_PNG, shots=None):
+        dev = Path(root) / "store" / "device"
+        dev.mkdir(parents=True, exist_ok=True)
+        if icon is not None:
+            (dev / "icon-128.png").write_bytes(icon)
+        if cover is not None:
+            (dev / "cover-640x360.png").write_bytes(cover)
+        shot_list = shots if shots is not None else [DEVICE_SHOT_PNG, DEVICE_SHOT_PNG, DEVICE_SHOT_PNG]
+        for idx, data in enumerate(shot_list, start=1):
+            (dev / f"screenshot-{idx}-640x480.png").write_bytes(data)
+
+    def test_valid_dual_slot_art_and_pattern_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, self.BASE_TOML.format(device_section=self.VALID_DEVICE), auto_device_art=False)
+            self._write_device_pngs(tmp)
+            code, errors, warnings, out = run_check(tmp)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(errors, [], out)
+            self.assertEqual(warnings, [], out)
+
+    def test_reject_missing_device_table_and_pairing_mismatches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, self.BASE_TOML.format(device_section=""), auto_device_art=False)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn("[device]", joined, out)
+            self.assertIn("prepare-art.py", joined, out)
+
+        bad_device = """\
+[device]
+icon = "store/device/icon-128.jpg"
+screenshots = ["store/device/screenshot-1-640x480.png"]
+extra = "nope"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, self.BASE_TOML.format(device_section=bad_device), auto_device_art=False)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn("[device] has unknown field(s): extra", joined, out)
+            self.assertIn("[device].icon must be a .png path", joined, out)
+            self.assertIn("[device].cover is required", joined, out)
+            self.assertIn("[device].screenshots must have 3 item(s)", joined, out)
+
+    def test_reject_wrong_dimensions_spoofed_bytes_and_rounded_icon(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, self.BASE_TOML.format(device_section=self.VALID_DEVICE), auto_device_art=False)
+            self._write_device_pngs(
+                tmp,
+                icon=make_png(256, 256),  # wrong handheld icon size
+                cover=make_jpeg(640, 360),  # spoofed JPEG with .png extension
+                shots=[make_png(1024, 768), DEVICE_SHOT_PNG, DEVICE_SHOT_PNG],  # wrong handheld shot size
+            )
+            # Also give top-level icon rounded transparent corners and oversize pattern (> 1024)
+            (Path(tmp) / "store" / "icon.png").write_bytes(make_png(512, 512, rgba_corner_alpha=0))
+            (Path(tmp) / "store" / "pattern.png").write_bytes(make_png(128, 64))
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            joined = "\n".join(errors)
+            self.assertIn("exact 128x128 PNG", joined, out)
+            self.assertIn("extension .png but its bytes are JPEG", joined, out)
+            self.assertIn("exact 640x480 PNG", joined, out)
+            self.assertIn("rounded corners", joined, out)
+            self.assertIn("square (1:1) between 64x64 and 1024x1024", joined, out)
+
+    def test_reject_oversized_device_icon_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, self.BASE_TOML.format(device_section=self.VALID_DEVICE), auto_device_art=False)
+            # Pad a valid 128x128 PNG with an ancillary tEXt chunk to exceed 512 KiB.
+            base = DEVICE_ICON_PNG
+            pad_data = b"pad\x00" + (b"X" * (520 * 1024))
+            pad_chunk = (
+                struct.pack(">I", len(pad_data))
+                + b"tEXt"
+                + pad_data
+                + struct.pack(">I", zlib.crc32(b"tEXt" + pad_data) & 0xFFFFFFFF)
+            )
+            big_png = base[:-12] + pad_chunk + base[-12:]
+            self._write_device_pngs(tmp, icon=big_png)
+            code, errors, _, out = run_check(tmp)
+            self.assertEqual(code, 1, out)
+            self.assertIn("over the 512 KiB limit", "\n".join(errors), out)
 
 
 if __name__ == "__main__":

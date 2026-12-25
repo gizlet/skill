@@ -27,7 +27,7 @@ Record the choice and do not ask again. On the local route, `gizlet-publish.py c
 
 ## Prepare the packages
 
-1. Check tracked files for secrets and confirm the project can redistribute the assets it ships. Review the [Store listing](store-listing.md) and [card art](design.md#store-card-art).
+1. Check tracked files for secrets and confirm the project can redistribute the assets it ships. Review the [Store listing](store-listing.md) and [card art](design.md#store-card-art), and run [prepare-art.py](../scripts/prepare-art.py) whenever `icon`, `cover`, or `screenshots` change so `[device]` holds exact-size handheld PNGs.
 2. For [asset slots](desktop-packages.md#shared-asset-packs), test any detection rules against representative files with `gizlet-publish.py test-detect SCAN_PATH`. Run `gizlet-publish.py pack-assets` once for downloadable packs unless the upload will reuse them. Local-only slots stay on the player's device.
 3. Build each [declared target and tier](desktop-packages.md) with `./scripts/dev.sh package`. Check the packages in `dist/` against `gizlet.toml` with [check-project.py](../scripts/check-project.py) and fix any errors before publishing.
 

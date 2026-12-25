@@ -42,7 +42,18 @@ def _load_asset_detect():
     return module
 
 
+def _load_store_art():
+    helper_path = Path(__file__).resolve().parent / "store_art.py"
+    spec = importlib.util.spec_from_file_location("gizlet_store_art", helper_path)
+    if spec is None or spec.loader is None:
+        sys.exit(f"check-project.py could not load {helper_path}.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 asset_detect = _load_asset_detect()
+store_art = _load_store_art()
 
 SETUP = "references/project-setup.md"
 DEVELOPMENT = "references/development.md"
@@ -153,7 +164,6 @@ VERSION_ACTION = "gizlet/.github/.github/actions/version@"
 PACKAGING = re.compile(r"dev\.sh[\"']?\s+(package|installer|all)\b|flutter_gizlet\s+build")
 LOCAL_WORKFLOW = re.compile(r"uses:\s*\./(\.github/workflows/[^\s@#]+\.ya?ml)")
 PULL_REQUESTS = re.compile(r"\b(pull_request|issue_comment)\b")
-JPEG_FRAMES = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 
 findings = []
 
@@ -357,58 +367,14 @@ def png_info(data):
     return width, height, alpha
 
 
-def jpeg_size(data):
-    if data[:2] != b"\xff\xd8":
-        return None
-    position = 2
-    while position + 9 < len(data):
-        if data[position] != 0xFF or data[position + 1] == 0xFF:
-            position += 1
-            continue
-        marker = data[position + 1]
-        if marker == 0x01 or 0xD0 <= marker <= 0xD8:
-            position += 2
-            continue
-        if marker in JPEG_FRAMES:
-            height, width = struct.unpack(">HH", data[position + 5:position + 9])
-            return width, height
-        position += 2 + struct.unpack(">H", data[position + 2:position + 4])[0]
-    return None
-
-
-def webp_size(data):
-    if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
-        return None
-    kind = data[12:16]
-    if kind == b"VP8 ":
-        width, height = struct.unpack("<HH", data[26:30])
-        return width & 0x3FFF, height & 0x3FFF
-    if kind == b"VP8L":
-        bits = int.from_bytes(data[21:25], "little")
-        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
-    if kind == b"VP8X":
-        return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
-    return None
-
-
-def image_info(path):
-    data = path.read_bytes()
+def check_icon_alpha(icon, path):
     try:
-        info = png_info(data)
-        if info:
-            return info
-        size = jpeg_size(data) or webp_size(data)
-    except (IndexError, struct.error, zlib.error):
-        return None
-    return (*size, None) if size else None
-
-
-def check_icon(icon, info):
+        info = png_info(path.read_bytes())
+    except (OSError, IndexError, struct.error, zlib.error):
+        return
+    if info is None:
+        return
     width, height, alpha = info
-    if width != height or width < 256:
-        report("error", "icon", f"{icon} is {width}x{height}; the icon must be a square of at least 256x256.", LISTING)
-    elif width < 512:
-        report("warn", "icon", f"{icon} is {width}x{height}; export the icon at 512x512 or larger.", LISTING)
     if alpha is None:
         return
     corners = [alpha(x, y) for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1))]
@@ -420,21 +386,27 @@ def check_icon(icon, info):
 
 
 def check_art(root, spec, screenshots):
-    art = [(spec.get(key), key) for key in ("icon", "cover")] + [(shot, "screenshot") for shot in screenshots]
-    for file, role in art:
+    roles_by_path = store_art.store_art_roles(spec)
+    for file, roles in roles_by_path.items():
         if not (canonical(file) and (root / file).is_file()):
             continue
-        info = image_info(root / file)
+        full_path = root / file
+        info, errors = store_art.validate_image_file(file, full_path, roles)
+        for msg in errors:
+            rule = "icon" if roles == ["icon"] else "art"
+            report("error", rule, msg, LISTING)
         if info is None:
-            report("error", "art", f"{file} cannot be read as a PNG, JPEG or WebP image.", SPEC)
-        elif role == "icon":
-            check_icon(file, info)
-        elif role == "cover" and (info[0] * 9 != info[1] * 16 or info[0] < 1280):
-            report("error", "art", f"{file} is {info[0]}x{info[1]}; the cover must be 16:9 and at least 1280x720.", LISTING)
-        elif role == "screenshot" and info[0] * 3 != info[1] * 4:
-            report("error", "art", f"{file} is {info[0]}x{info[1]}; screenshots must be 4:3 captures, 1024x768 recommended.", LISTING)
-        elif role == "screenshot" and info[0] < 1024:
-            report("warn", "art", f"{file} is {info[0]}x{info[1]}; capture screenshots at 1024x768 or larger so they stay sharp on the gizlet page.", LISTING)
+            continue
+        fmt, width, height = info
+        if "icon" in roles:
+            if not errors and width < 512:
+                report("warn", "icon", f"{file} is {width}x{height}; export the icon at 512x512 or larger (up to 1024x1024).", LISTING)
+            if fmt == "png":
+                check_icon_alpha(file, full_path)
+        if "cover" in roles and not errors and width < 1280:
+            report("error", "art", f"{file} is {width}x{height}; export the cover at 16:9 and at least 1280x720 (up to 1920x1080).", LISTING)
+        if "screenshot" in roles and not errors and width < 1024:
+            report("warn", "art", f"{file} is {width}x{height}; capture screenshots at 1024x768 or larger (up to 1920x1440) so they stay sharp on the gizlet page.", LISTING)
 
 
 def untranslated(spec, field):
@@ -1441,7 +1413,16 @@ def check_manifest(root):
     screenshots = spec.get("screenshots", [])
     screenshots = screenshots if isinstance(screenshots, list) else []
     check_listing(spec, screenshots)
+    device_art, device_errors = store_art.validate_device_table(spec)
+    for msg in device_errors:
+        report("error", "art", msg, LISTING)
     files = [spec[key] for key in ("icon", "cover", "pattern") if key in spec] + screenshots
+    device_files = []
+    if device_art:
+        for key in ("icon", "cover"):
+            if device_art.get(key):
+                device_files.append(device_art[key])
+        device_files.extend(device_art.get("screenshots") or [])
     about = spec.get("about", {})
     for language, page in (about.items() if isinstance(about, dict) else []):
         if not str(page).lower().endswith(".md"):
@@ -1450,6 +1431,9 @@ def check_manifest(root):
     for file in files:
         if not (canonical(file) and (root / file).is_file()):
             report("error", "files", f"gizlet.toml names {file}, which is not a file in the repository.", SPEC)
+    for file in device_files:
+        if not (canonical(file) and (root / file).is_file()):
+            report("error", "files", f"gizlet.toml [device] names {file}, which is not a file in the repository (run scripts/prepare-art.py).", LISTING)
     check_art(root, spec, screenshots)
     check_controls(spec.get("controls"), kind == "app")
     check_background(root, spec, declared_assets)

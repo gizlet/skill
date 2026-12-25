@@ -712,7 +712,10 @@ class MockStoreTests(unittest.TestCase):
                             "previous_stable_tag": "v0.2.3-dev.39",
                             "dev": "v0.2.4-dev.53",
                             "share_url": "https://gizlet.test/alice/demo",
-                            "latest_art": [{"path": "store/icon.png", "url": "https://gizlet.test/icon.png"}],
+                            "latest_art": [
+                                {"path": "store/icon.png", "url": "https://gizlet.test/icon.png"},
+                                {"path": "store/device/icon-128.png", "url": "https://gizlet.test/device-icon.png"},
+                            ],
                             "builds": [
                                 {"build": 53, "tag": "v0.2.4-dev.53", "status": "ready", "role": "latest", "promotable": True, "platforms": ["gizlet-os"]},
                                 {"build": 48, "tag": "v0.2.4-dev.48", "status": "ready", "role": "stable", "is_stable": True, "promotable": False},
@@ -735,7 +738,7 @@ class MockStoreTests(unittest.TestCase):
                         {
                             "id": "io.gizlet.demo",
                             "version": "0.2.4",
-                            "files": ["store/icon.png"],
+                            "files": ["store/icon.png", "store/device/icon-128.png"],
                             "packages": [{"target": "aarch64-unknown-linux-gnu", "tier": "lite", "platform": "gizlet-os"}],
                         },
                     )
@@ -835,6 +838,7 @@ class MockStoreTests(unittest.TestCase):
             (root / "gizlet.toml").write_text(
                 'id = "io.gizlet.demo"\nname = "Demo"\nversion = "0.2.4"\nicon = "store/icon.png"\n'
                 'hosted = "gizlet.io/alice/demo"\n\n'
+                '[device]\nicon = "store/device/icon-128.png"\n\n'
                 '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/game"\n',
                 encoding="utf-8",
             )
@@ -847,10 +851,16 @@ class MockStoreTests(unittest.TestCase):
                 os.environ["GIZLET_SITE"] = f"http://127.0.0.1:{self.port}"
                 os.environ["GIZLET_API_KEY"] = "gzk_user_key"
 
-                # Upload without local store/icon.png -> automatically reuses from latest_art
+                # Upload without local store/icon.png or store/device/icon-128.png -> automatically reuses from latest_art
                 rc = MOD.main(["--project", str(root), "upload"])
                 self.assertEqual(rc, 0)
-                self.assertEqual(self.open_body["art"], [{"path": "store/icon.png", "reuse": True}])
+                self.assertEqual(
+                    self.open_body["art"],
+                    [
+                        {"path": "store/icon.png", "reuse": True},
+                        {"path": "store/device/icon-128.png", "reuse": True},
+                    ],
+                )
                 self.assertEqual(self.submit_calls, 2)  # recovered from 409 incomplete
                 self.assertEqual(len(self.registered_packages), 1)
                 pkg = self.registered_packages[0]
@@ -878,6 +888,128 @@ class MockStoreTests(unittest.TestCase):
                         os.environ.pop(k, None)
                     else:
                         os.environ[k] = v
+
+    def test_upload_validates_device_art_locally_before_opening_build(self):
+        def make_png(w: int, h: int) -> bytes:
+            def chunk(kind: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            raw = b"".join(b"\x00" + b"\x10\x20\x30" * w for _ in range(h))
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b"")
+
+        old_env = {k: os.environ.get(k) for k in ("GIZLET_SITE", "GIZLET_API_KEY")}
+        try:
+            os.environ["GIZLET_SITE"] = f"http://127.0.0.1:{self.port}"
+            os.environ["GIZLET_API_KEY"] = "gzk_user_key"
+
+            # 1) Missing [device] fails locally before hitting /inspect or /builds.
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "gizlet.toml").write_text(
+                    'id = "io.gizlet.demo"\nname = "Demo"\nversion = "0.2.4"\nicon = "store/icon.png"\n'
+                    'hosted = "gizlet.io/alice/demo"\n\n'
+                    '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/game"\n',
+                    encoding="utf-8",
+                )
+                (root / "dist").mkdir()
+                make_gzl(root / "dist" / "demo.gzl", version="0.2.4")
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = MOD.main(["--project", str(root), "upload"])
+                self.assertEqual(rc, 1)
+                self.assertIn("[device]", err.getvalue())
+                self.assertIsNone(self.open_body)
+                self.assertEqual(self.events, [])
+
+            # 2) Wrong-size local [device].icon fails locally before POST /builds.
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "gizlet.toml").write_text(
+                    'id = "io.gizlet.demo"\nname = "Demo"\nversion = "0.2.4"\nicon = "store/icon.png"\n'
+                    'hosted = "gizlet.io/alice/demo"\n\n'
+                    '[device]\nicon = "store/device/icon-128.png"\n\n'
+                    '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/game"\n',
+                    encoding="utf-8",
+                )
+                (root / "store" / "device").mkdir(parents=True)
+                (root / "store" / "icon.png").write_bytes(make_png(512, 512))
+                (root / "store" / "device" / "icon-128.png").write_bytes(make_png(256, 256))
+                (root / "dist").mkdir()
+                make_gzl(root / "dist" / "demo.gzl", version="0.2.4")
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = MOD.main(["--project", str(root), "upload"])
+                self.assertEqual(rc, 1)
+                self.assertIn("exact 128x128 PNG", err.getvalue())
+                self.assertIn("prepare-art.py", err.getvalue())
+                self.assertIsNone(self.open_body)
+        finally:
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_upload_validates_device_art_locally_before_opening_build(self):
+        def make_png(w: int, h: int) -> bytes:
+            def chunk(kind: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            raw = b"".join(b"\x00" + b"\x10\x20\x30" * w for _ in range(h))
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b"")
+
+        old_env = {k: os.environ.get(k) for k in ("GIZLET_SITE", "GIZLET_API_KEY")}
+        try:
+            os.environ["GIZLET_SITE"] = f"http://127.0.0.1:{self.port}"
+            os.environ["GIZLET_API_KEY"] = "gzk_user_key"
+
+            # 1) Missing [device] fails locally before hitting /inspect or /builds.
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "gizlet.toml").write_text(
+                    'id = "io.gizlet.demo"\nname = "Demo"\nversion = "0.2.4"\nicon = "store/icon.png"\n'
+                    'hosted = "gizlet.io/alice/demo"\n\n'
+                    '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/game"\n',
+                    encoding="utf-8",
+                )
+                (root / "dist").mkdir()
+                make_gzl(root / "dist" / "demo.gzl", version="0.2.4")
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = MOD.main(["--project", str(root), "upload"])
+                self.assertEqual(rc, 1)
+                self.assertIn("[device]", err.getvalue())
+                self.assertIsNone(self.open_body)
+                self.assertEqual(self.events, [])
+
+            # 2) Wrong-size local [device].icon fails locally before POST /builds.
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "gizlet.toml").write_text(
+                    'id = "io.gizlet.demo"\nname = "Demo"\nversion = "0.2.4"\nicon = "store/icon.png"\n'
+                    'hosted = "gizlet.io/alice/demo"\n\n'
+                    '[device]\nicon = "store/device/icon-128.png"\n\n'
+                    '[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/game"\n',
+                    encoding="utf-8",
+                )
+                (root / "store" / "device").mkdir(parents=True)
+                (root / "store" / "icon.png").write_bytes(make_png(512, 512))
+                (root / "store" / "device" / "icon-128.png").write_bytes(make_png(256, 256))
+                (root / "dist").mkdir()
+                make_gzl(root / "dist" / "demo.gzl", version="0.2.4")
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = MOD.main(["--project", str(root), "upload"])
+                self.assertEqual(rc, 1)
+                self.assertIn("exact 128x128 PNG", err.getvalue())
+                self.assertIn("prepare-art.py", err.getvalue())
+                self.assertIsNone(self.open_body)
+        finally:
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 class Schema5PatchedZipAndPackTests(unittest.TestCase):
