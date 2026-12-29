@@ -32,7 +32,7 @@ Escape, Tab, F1–F12 and the modifier keys are reserved for the browser and the
 
 ```toml
 [dependencies]
-gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.1.0", features = ["raylib"] }
+gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.3.0", features = ["raylib"] }
 
 [features]
 gizlet-os = ["raylib-sys/nobuild", "gizlet-device-input/evdev"]
