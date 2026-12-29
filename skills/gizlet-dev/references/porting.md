@@ -370,10 +370,10 @@ assets = ["gamedata"]
 | PortMaster idiom | Gizlet OS replacement |
 | --- | --- |
 | `$controlfolder` | Delete. Read `GIZLET_RUNTIME_1`, `GIZLET_APP_DIR`, `GIZLET_SAVE_DIR`, `GIZLET_ASSET_<NAME>_PATH`, and `GIZLET_RUNTIMES_JSON`. |
-| `source $controlfolder/control.txt` / `mod_*.txt` | Delete. Gizlet OS sets `GIZLET_RUNTIME_1`, `GIZLET_SWAP_AB`, `SDL_GAMECONTROLLERCONFIG`, and Runtime 1 paths directly. |
+| `source $controlfolder/control.txt` / `mod_*.txt` | Delete. Gizlet OS exposes a canonical Linux `xpad` Xbox 360 virtual gamepad (`045e:028e`, `Microsoft X-Box 360 pad`) via `gizlet-inputd` and sets `GIZLET_RUNTIME_1`, `GIZLET_SWAP_AB`, and Runtime 1 paths directly. |
 | `GPTOKEYB` / `gptokeyb2` | Type 2: pass `args = ["--gptk=<relpath>"]`. Type 1/3: spawn `$GIZLET_RUNTIME_1/bin/gptokeyb2` (with optional `$GIZLET_RUNTIME_1/lib/libinterpose.aarch64.so`), inheriting `GIZLET_UINPUT_SOCK` (never open `/dev/uinput`). |
-| `SDL_GAMECONTROLLERCONFIG` | Exported automatically by Gizlet Launcher from `GIZLET_INPUT_CONFIG` + `GIZLET_SWAP_AB` with canonical `gizlet-inputd` Xbox 360 GUIDs (`030081b85e0400008e02000010010000` / `030000005e0400008e02000010010000`, `Microsoft X-Box 360 pad`) plus legacy R36S fallback (`19000000010000008811000088010000`). Do not overwrite with a stale hardcoded map. |
-| `get_controls` / `pm_platform_helper` | Delete. Rely on `SDL_GAMECONTROLLERCONFIG` and `GIZLET_SWAP_AB`; for custom controller tweaks or non-SDL binaries, ship a small `LD_PRELOAD` adapter (e.g. `menu-buttons.so`). |
+| `SDL_GAMECONTROLLERCONFIG` | Delete. `gizlet-inputd` presents a canonical Linux `xpad` Xbox 360 controller (`045e:028e`, `Microsoft X-Box 360 pad`, `v0x0110`), which SDL2/SDL3 recognizes natively out of the box. Do not inject a legacy `r36s_Gamepad` mapping or overwrite `SDL_GAMECONTROLLERCONFIG`. |
+| `get_controls` / `pm_platform_helper` | Delete. Rely on SDL's native Xbox 360 mapping and `GIZLET_SWAP_AB`; for custom controller tweaks or non-SDL binaries, ship a small `LD_PRELOAD` adapter (e.g. `menu-buttons.so`). |
 | `bind_directories` / `CONFDIR` | Point `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_CACHE_HOME` under `$GIZLET_SAVE_DIR`, and build a symlink workspace in `$GIZLET_SAVE_DIR/work` (copying only 1–2 writable config files on first run). |
 | `mount $controlfolder/libs/*.squashfs` | Type 2: set `runner = "github.com/gizlet/runtime-*"`. Type 3: declare `runtimes = [...]` and read `GIZLET_RUNTIMES_JSON` (or `/run/gizlet/mnt/<runtime_id>`). |
 | `pm_finish` | In `bin/launch`, forward termination signals, `SIGTERM`/`SIGKILL` and reap `gptokeyb2` and any child processes before exiting, and do not leave `GIZLET_UINPUT_SOCK` held open. |
