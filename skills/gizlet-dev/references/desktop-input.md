@@ -32,7 +32,7 @@ Escape, Tab, F1–F12 and the modifier keys are reserved for the browser and the
 
 ```toml
 [dependencies]
-gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.3.0", features = ["raylib"] }
+gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.4.0", features = ["raylib"] }
 
 [features]
 gizlet-os = ["raylib-sys/nobuild", "gizlet-device-input/evdev"]
@@ -43,6 +43,13 @@ Apps on [rayui](https://github.com/gizlet/rayui) or [game-kit](https://github.co
 The same code runs in a browser build (`wasm32-unknown-emscripten`), where `Input::read` takes the state from the page. Link the crate's `web/src/emscripten.js` with `-C link-arg=--js-library` (find it with `cargo metadata`, as Overeaten's `scripts/web.sh` does), and follow [browser play](distribution.md#play-in-the-gizletio-player) for the page.
 
 `Input` also drives feedback where the hardware has it: `capabilities()`, `rumble(strong, weak, duration_ms)`, `stop_rumble()`, and `set_led` / `set_led_zone` / `clear_leds` for gamepad LEDs.
+
+## Virtual gamepad and background mode
+
+For automated testing, CI playback, and background AI drivers (such as `GizletBridge` on macOS):
+
+- **`GIZLET_VIRTUAL_INPUT=<path>`**: handled automatically inside `gizlet-device-input` (`v2.4.0+`) for Rust (`Input::read`, `Input::read_filtered`) and C ABI (`gizlet_input_read`, `gizlet_input_resolve`). Supplies logical Gizlet buttons, sticks, triggers, and sub-frame presses directly from a 136-byte `GZVI` v1 seqlock file — bypassing `GIZLET_INPUT_CONFIG`, `GIZLET_SWAP_AB`, and dead zones, setting `keyboard_is_gamepad = false`, and populating `frame.controllers` so physical keyboards and controllers never leak crosstalk.
+- **`GIZLET_BACKGROUND_MODE=1`**: apps using `rayui` (`v0.12.0+`), `game-kit` (`v0.4.0+`), or `gizlet-game-host` (`hosted-input-v0.3.0+`) open unfocused without stealing macOS foreground activation, order their window behind foreground apps, prevent App Nap throttling, and keep stepping while occluded. Custom raw-raylib desktop apps that gate input on `IsWindowFocused()` should also check `input.is_virtual()` or `GIZLET_BACKGROUND_MODE=1` and apply `FLAG_WINDOW_UNFOCUSED | FLAG_WINDOW_ALWAYS_RUN`.
 
 ## Other stacks
 
