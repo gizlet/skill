@@ -1,5 +1,5 @@
-use gizlet_game_host::Game;
 use gizlet_device_input::{InputConfig, Pad, Raw, key_index, position_index};
+use gizlet_game_host::Game;
 
 fn main() -> wasmtime::Result<()> {
     let module = wat::parse_str(
