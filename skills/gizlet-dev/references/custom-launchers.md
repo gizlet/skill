@@ -22,7 +22,7 @@ permissions = ["apps.read", "apps.launch", "status.read", "system.open"]
 | `status.read` | Read the battery, network, Bluetooth, volume, brightness, what plays and the Store's downloads, and hear when they change |
 | `system.open` | Open a page of the built-in Launcher: its home, Settings or one of its categories, the Store, profiles, power |
 | `device.control` | Set the volume, mute and brightness, control what plays and its volume, cancel a download, put the device to sleep |
-| `fs.external` | Manage files on the TF2 card and USB drives: list, stat, make folders, copy, move, delete |
+| `fs.external` | Manage files in the profile home (`/home`), on TF1 (`/media/tf1`, except protected `apps/` and `shared/`), on TF2, and copy from read-only USB drives: list, stat, make folders, copy, move (same- or cross-volume), delete |
 | `saves.manage` | Back up any app's saves in the current profile as a zip in `/home`, restore one, clear them |
 | `packages.manage` | See storage use, install a `.gzl` from `/home` or the TF2 card, uninstall apps |
 | `assets.scan` | Inspect mounted storage volumes and their L1 file index status, refresh a volume's L1 index on demand, and run stateless in-memory rule matching against L1 using a read-only rules file inside the app directory (up to 2 MiB; zero writes to L2/L3) |
@@ -80,7 +80,7 @@ When the app runs with a permission, or as a launcher, `GIZLET_HOST_SOCK` names 
 | `device.set_volume`, `device.set_muted`, `device.set_brightness` | `device.control` | `percent` (brightness 5–100); `muted` |
 | `media.command`, `media.set_volume` | `device.control` | `id`, `command` (`play`, `pause`, `next`, `previous`, `stop`, `seek` or `skipto` with `arg`); `id`, `percent` |
 | `downloads.cancel`, `power.sleep` | `device.control` | `id` of the gizlet |
-| `fs.external.volumes`, `.ls`, `.stat`, `.mkdir`, `.copy`, `.move`, `.rm` | `fs.external` | `volume` (such as `tf2`) and paths relative to it; `overwrite`, `recursive` |
+| `fs.external.volumes`, `.ls`, `.stat`, `.mkdir`, `.copy`, `.move`, `.rm` | `fs.external` | `volumes` returns space info and `read_only`; `.ls`/`.stat`/`.mkdir`/`.rm` take `volume` and relative `path` (`recursive` for `.rm`); `.copy`/`.move` take `volume` (source), optional `to_volume` (destination, defaults to `volume`; CLI `--to-volume VOLUME`), `from`, `to`, `overwrite` (supports cross-volume copy/move across `home`/`tf1`/`tf2` and copying out of read-only USB drives) |
 | `saves.list`, `.export`, `.import`, `.clear` | `saves.manage` | `app_id`; `dest_in_home`, `src_in_home` (a zip under `/home`) |
 | `packages.storage`, `.install_local`, `.uninstall` | `packages.manage` | `source` (`home`, or `external` with `volume`) and `path`; `id` |
 | `assets.volumes`, `assets.refresh_index`, `assets.scan` | `assets.scan` | `assets.volumes`: `{}`; `assets.refresh_index`: `volume`, `mode` (`"fast"` \| `"deep"`); `assets.scan`: `rules_path` (relative path inside app dir; rejects absolute paths, `..`, escaping symlinks, and files > 2 MiB), optional `volume` (omit to scan all indexed volumes), `mode` (`"fast"` \| `"deep"`). Stateless L1 match in memory; zero writes to L2/L3 |
