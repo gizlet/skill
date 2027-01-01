@@ -74,9 +74,9 @@ When the app runs with a permission, or as a launcher, `GIZLET_HOST_SOCK` names 
 | --- | --- | --- |
 | `hello` | — | |
 | `apps.list`, `apps.get` | `apps.read` | `include_services`, `include_self`; `id` |
-| `apps.launch`, `apps.resume` | `apps.launch` | `id`, `args` (up to 64 strings); `id` of the app playing in the background |
+| `apps.launch`, `apps.resume` | `apps.launch` | `id`, `args` (up to 64 strings), optional `return` (default `true`: push the caller onto the return stack; `Mode::App` may pass `false` to replace its layer without pushing); `id` of the app playing in the background |
 | `status.get`, `downloads.list` | `status.read` | |
-| `system.open` | `system.open` | `target`: `home`, `services`, `service_detail/ID`, `app_detail/ID`, `now_playing`, `profiles`, `power`, `store`, `store/search`, `store/updates`, `store/detail/KEY`, `settings`, `settings/CATEGORY` |
+| `system.open` | `system.open` | `target`: `home`, `services`, `service_detail/ID`, `app_detail/ID`, `now_playing`, `profiles`, `power`, `store`, `store/search`, `store/updates`, `store/detail/KEY`, `settings`, `settings/CATEGORY`; optional `return` (same as `apps.launch`; `home` always clears the stack) |
 | `device.set_volume`, `device.set_muted`, `device.set_brightness` | `device.control` | `percent` (brightness 5–100); `muted` |
 | `media.command`, `media.set_volume` | `device.control` | `id`, `command` (`play`, `pause`, `next`, `previous`, `stop`, `seek` or `skipto` with `arg`); `id`, `percent` |
 | `downloads.cancel`, `power.sleep` | `device.control` | `id` of the gizlet |
@@ -96,7 +96,9 @@ A launcher never runs a game itself. Gizlet OS runs one program at a time with t
 
 1. Ask for it: `apps.launch`, `apps.resume` or `system.open`. The answer says `exit_to_run`, `exit_to_resume` or `exit_to_system`.
 2. Save what matters and quit at once. Close the window, which releases the display.
-3. When the game ends or goes to the background, Gizlet OS starts the launcher again, and `hello` carries `return_context`: put the focus back on its `app_id`.
+3. When the game ends or goes to the background, Gizlet OS starts the caller again, and `hello` carries `return_context` (for launchers and for `Mode::App` callers granted `apps.read` or `apps.launch`): put the focus back on its `app_id`.
+
+Ordinary apps (`mode: "app"`, such as file managers, game lobbies or installers) can use the same handoff methods: by default (`"return": true`), Gizlet OS pushes the calling app (with its launch arguments) onto the session return stack so quitting the child app returns to the caller. Pass `"return": false` (or `gizlet host launch ID --no-return`) to replace the current app layer without pushing it; launchers cannot pass `"return": false` and use `system.open("home")` to leave home. While an ordinary app is on the return stack, the FN menu's **Quit** exits only the top layer (returning to the caller) and **Return to Home** clears every app layer back to the profile's home screen. Cycles collapse automatically, the app stack is capped at 8 frames (never evicting a custom launcher), rapid bounce loops (`≤ 2 s` for 6 consecutive hops) auto-unwind home, and holding SELECT for a second unwinds straight to home.
 
 A page opened with `system.open` gives the screen back once the person leaves it, and at once when it has nothing to show: `app_detail` of an app no longer installed, `now_playing` while nothing plays.
 
