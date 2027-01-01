@@ -264,7 +264,7 @@ Before starting a runner-backed app, Gizlet OS loop-mounts the runner's `rootfs`
 | --- | --- |
 | `GIZLET_APP_ID` | The app's ID |
 | `GIZLET_APP_DIR`, `GIZLET_SAVE_DIR`, `GIZLET_SHARED_DIR` | The read-only package, the profile's saves, and the optional shared content directory; see [storage layout](development.md#storage-layout-and-directory-variables) |
-| `GIZLET_LANG`, `GIZLET_SWAP_AB` | The profile's language, and `"1"` when A and B are swapped |
+| `GIZLET_LANG`, `GIZLET_SWAP_AB` | The profile's language, and `"1"` when A and B are swapped ([input guide](desktop-input.md#gizlet-os-xpad-and-gizlet_swap_ab)) |
 | `GIZLET_RUNTIME_1` | The active `Runtime 1` root |
 | `GIZLET_RUNNER_ROOT` | Mount point of the runner's `rootfs` |
 | `GIZLET_PAYLOAD_ROOT` | Mount point of the app's `payload`, unset without one |
@@ -272,7 +272,7 @@ Before starting a runner-backed app, Gizlet OS loop-mounts the runner's `rootfs`
 | `GIZLET_BROKER` | Socket for brokered `gizlet` CLI calls |
 | `GIZLET_UINPUT_SOCK` | The app's own virtual-input broker socket (below) |
 
-Native apps without `runner` also get `GIZLET_RUNTIME_1`, `GIZLET_RUNTIMES_JSON` (for their `runtimes`) and `SDL_GAMECONTROLLERCONFIG`. Read paths from these variables; never hard-code `/data` or `/media/tf1`.
+Native apps without `runner` also get `GIZLET_RUNTIME_1` and `GIZLET_RUNTIMES_JSON` (for their `runtimes`). Read paths from these variables; never hard-code `/data` or `/media/tf1`. Gizlet OS (`v0.37.0+`) does **not** inject `SDL_GAMECONTROLLERCONFIG`: `gizlet-inputd` exposes a canonical Linux `xpad` Xbox 360 virtual gamepad (`045e:028e`, `Microsoft X-Box 360 pad`) that SDL2/SDL3 recognizes natively, while apps decode face buttons and `GIZLET_SWAP_AB` through [gizlet/device-input](desktop-input.md#gizlet-os-xpad-and-gizlet_swap_ab) (do not inject legacy `r36s_Gamepad` mappings or overwrite `SDL_GAMECONTROLLERCONFIG`).
 
 ### Audio
 
