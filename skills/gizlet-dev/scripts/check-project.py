@@ -737,6 +737,153 @@ def check_platforms(spec):
         report("warn", "platforms", "gizlet.toml declares no web package (wasm32-unknown-emscripten), so nobody can try the app at gizlet.io before installing; add one or state in the README why it cannot run in a browser.", WEB)
 
 
+MIN_RUST_INPUT_TAGS = {
+    "gizlet-device-input": (
+        (2, 4, 0),
+        "v2.4.0",
+        "tags below v2.3.0 invert X/Y on Gizlet OS v0.37.0+ canonical Linux xpad virtual gamepads; v2.4.0+ also adds GIZLET_VIRTUAL_INPUT",
+    ),
+    "rayui": (
+        (0, 13, 0),
+        "v0.13.0",
+        "tags below v0.11.1 bundle gizlet-device-input < v2.3.0, inverting X/Y on Gizlet OS v0.37.0+; v0.13.0+ bundles gizlet-device-input v2.4.0",
+    ),
+    "game-kit-host": (
+        (0, 4, 0),
+        "v0.4.0",
+        "tags below v0.3.2 bundle gizlet-device-input < v2.3.0, inverting X/Y on Gizlet OS v0.37.0+; v0.4.0+ bundles gizlet-device-input v2.4.0",
+    ),
+    "game-kit": (
+        (0, 4, 0),
+        "v0.4.0",
+        "tags below v0.3.2 bundle gizlet-device-input < v2.3.0, inverting X/Y on Gizlet OS v0.37.0+; v0.4.0+ bundles gizlet-device-input v2.4.0",
+    ),
+}
+MIN_FLUTTER_GIZLET = ((0, 4, 2), "0.4.2")
+MIN_DART_DEVICE_INPUT = ((2, 4, 0), "v2.4.0")
+SEMVER_TAG_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+PUB_LOWER_BOUND_RE = re.compile(r"^(?:\^|>=|=)?\s*(\d+)\.(\d+)\.(\d+)(?:\+[^\s<,]*)?(?:\s|$|<|,)")
+YAML_REF_RE = re.compile(r"\bref\s*:\s*['\"]?([A-Za-z0-9._/-]+)['\"]?")
+
+
+def _parse_semver_tag(raw):
+    if not isinstance(raw, str):
+        return None
+    m = SEMVER_TAG_RE.match(raw.strip())
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def _check_rust_input_pins(text):
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return
+    dep_tables = []
+    if isinstance(doc.get("dependencies"), dict):
+        dep_tables.append(doc["dependencies"])
+    ws = doc.get("workspace")
+    if isinstance(ws, dict) and isinstance(ws.get("dependencies"), dict):
+        dep_tables.append(ws["dependencies"])
+    targets_tbl = doc.get("target")
+    if isinstance(targets_tbl, dict):
+        for target_cfg in targets_tbl.values():
+            if isinstance(target_cfg, dict) and isinstance(target_cfg.get("dependencies"), dict):
+                dep_tables.append(target_cfg["dependencies"])
+    seen = set()
+    for table in dep_tables:
+        for name, spec in table.items():
+            if name not in MIN_RUST_INPUT_TAGS or not isinstance(spec, dict):
+                continue
+            tag = spec.get("tag")
+            ver = _parse_semver_tag(tag)
+            if ver is None:
+                continue
+            min_ver, min_label, reason = MIN_RUST_INPUT_TAGS[name]
+            if ver < min_ver and (name, tag) not in seen:
+                seen.add((name, tag))
+                report(
+                    "warn",
+                    "input",
+                    f"Cargo.toml pins {name} to {tag}; upgrade to {min_label} or newer ({reason}).",
+                    DESKTOP_INPUT,
+                )
+
+
+def _check_flutter_input_pins(pubspec):
+    lines = pubspec.read_text(encoding="utf-8", errors="replace").splitlines()
+    section = None
+    active_pkg = None
+    active_indent = 0
+    seen = set()
+
+    def check_ref_text(pkg, raw_line):
+        m = YAML_REF_RE.search(raw_line)
+        if not m:
+            return
+        raw_ref = m.group(1)
+        ver = _parse_semver_tag(raw_ref)
+        if ver is None:
+            return
+        if pkg == "flutter_gizlet" and ver < MIN_FLUTTER_GIZLET[0] and (pkg, raw_ref) not in seen:
+            seen.add((pkg, raw_ref))
+            report(
+                "warn",
+                "input",
+                f"pubspec.yaml pins flutter_gizlet to {raw_ref}; upgrade to ^0.4.2 (>= 0.4.2) so the embedded ARM64 flutter-pi runner includes gizlet-device-input v2.3.0+ for Gizlet OS v0.37.0+ Linux xpad controls.",
+                DESKTOP_INPUT,
+            )
+        elif pkg == "gizlet_device_input" and ver < MIN_DART_DEVICE_INPUT[0] and (pkg, raw_ref) not in seen:
+            seen.add((pkg, raw_ref))
+            report(
+                "warn",
+                "input",
+                f"pubspec.yaml pins gizlet_device_input to {raw_ref}; upgrade to ref: {MIN_DART_DEVICE_INPUT[1]} or newer.",
+                DESKTOP_INPUT,
+            )
+
+    for raw in lines:
+        stripped = raw.split("#", 1)[0].rstrip()
+        if not stripped.strip():
+            continue
+        indent = len(stripped) - len(stripped.lstrip(" "))
+        content = stripped.lstrip(" ")
+        if indent == 0:
+            active_pkg = None
+            m_sec = re.match(r"^([A-Za-z0-9_]+)\s*:", content)
+            section = m_sec.group(1) if m_sec else None
+            continue
+        if section not in ("dependencies", "dev_dependencies"):
+            continue
+        if active_pkg is not None and indent > active_indent:
+            check_ref_text(active_pkg, content)
+            continue
+        active_pkg = None
+        m_pkg = re.match(r"^(flutter_gizlet|gizlet_device_input)\s*:\s*(.*)$", content)
+        if not m_pkg:
+            continue
+        pkg, value = m_pkg.group(1), m_pkg.group(2).strip()
+        active_pkg = pkg
+        active_indent = indent
+        if not value:
+            continue
+        if value.startswith("{"):
+            check_ref_text(pkg, value)
+            continue
+        if pkg == "flutter_gizlet":
+            unquoted = value.strip("'\"")
+            m_ver = PUB_LOWER_BOUND_RE.match(unquoted)
+            if m_ver:
+                ver = (int(m_ver.group(1)), int(m_ver.group(2)), int(m_ver.group(3)))
+                if ver < MIN_FLUTTER_GIZLET[0] and (pkg, unquoted) not in seen:
+                    seen.add((pkg, unquoted))
+                    report(
+                        "warn",
+                        "input",
+                        f"pubspec.yaml constrains flutter_gizlet to {unquoted}; upgrade to ^0.4.2 (>= 0.4.2) so the embedded ARM64 flutter-pi runner includes gizlet-device-input v2.3.0+ for Gizlet OS v0.37.0+ Linux xpad controls.",
+                        DESKTOP_INPUT,
+                    )
+
+
 def check_desktop_input(root, spec):
     """Apps read their controls through gizlet/device-input (references/desktop-input.md)."""
     if spec.get("kind", "app") != "app" or all_runner_packages(spec):
@@ -747,8 +894,13 @@ def check_desktop_input(root, spec):
     cargo = root / "Cargo.toml"
     if cargo.is_file():
         text = cargo.read_text(encoding="utf-8", errors="replace")
-        if not re.search(r'^\s*(?:\[[\w.-]*dependencies\.)?(gizlet-device-input|rayui|game-kit-host)\s*[=\]]', text, re.MULTILINE) and "gizlet/device-input" not in text:
+        if not re.search(r'^\s*(?:\[[\w.-]*dependencies\.)?(gizlet-device-input|rayui|game-kit(?:-host)?)\s*[=\]]', text, re.MULTILINE) and "gizlet/device-input" not in text:
             report("warn", "input", "The app does not read its controls through gizlet-device-input (directly, or through rayui or game-kit-host), so the player's key and controller settings do not reach it.", DESKTOP_INPUT)
+        _check_rust_input_pins(text)
+        return
+    pubspec = root / "pubspec.yaml"
+    if pubspec.is_file():
+        _check_flutter_input_pins(pubspec)
         return
     packages = spec.get("packages")
     targets = {package.get("target") for package in packages if isinstance(package, dict)} if isinstance(packages, list) else set()

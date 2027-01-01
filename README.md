@@ -39,7 +39,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | Port an existing game or migrate a PortMaster package | [Porting guide](skills/gizlet-dev/references/porting.md) |
 | Ship Gizlet OS, web and optional Mac and Windows packages, with asset slots for `.gzla` packs, optional DLCs and local game data | [Platform guide](skills/gizlet-dev/references/desktop-packages.md) |
 | Publish for browser play (gizlet.io player, GitHub Pages) and optional standalone Mac and Windows installers | [Distribution workflows](skills/gizlet-dev/references/distribution.md) |
-| Read the keyboard and controllers on Windows and macOS with the Launchers' key settings | [Desktop input guide](skills/gizlet-dev/references/desktop-input.md) |
+| Read the keyboard and controllers on Gizlet OS (`xpad`, `GIZLET_SWAP_AB`), desktop, and web through `gizlet/device-input` | [Input guide](skills/gizlet-dev/references/desktop-input.md) |
 | Keep music or radio playing after the player goes home on Gizlet OS | [Background audio](skills/gizlet-dev/references/background-audio.md) |
 | Build a custom home launcher, a handheld Store installer, or an app that asks Gizlet OS for its apps, status, files, saves, asset scans, or Store installs | [Custom launchers](skills/gizlet-dev/references/custom-launchers.md) and the [launcher sample](skills/gizlet-dev/assets/launcher-sample/) |
 | Diagnose stutter or optimize a slow interaction | [Performance guide](skills/gizlet-dev/references/performance.md) |

@@ -12,7 +12,7 @@ background = ["audio"]
 
 - Only `kind = "app"` may have it, and `audio` is the only value. A service already runs in the background, so a service with `background`, or any other value, fails to index.
 - Copy it into every package's `manifest.json` as `"background": ["audio"]`, the way the packing script copies `id` and `entry`. Gizlet OS reads the manifest, not `gizlet.toml`, and the Store fails a release whose `manifest.json` has a different `background` from `gizlet.toml`; left out counts as `[]` on either side.
-- `flutter_gizlet build` writes `manifest.json` itself and copies `background` from v0.4.0 on; confirm with `unzip -p dist/NAME.gzl manifest.json`.
+- `flutter_gizlet build` writes `manifest.json` itself and copies `background` from v0.4.0 on (pin `>= v0.4.2` for Gizlet OS `v0.37.0+` `xpad` controls); confirm with `unzip -p dist/NAME.gzl manifest.json`.
 - The gizlet's Store page shows a **Background audio** badge, and the API returns `"background": ["audio"]`. Gizlet OS releases from before background play ignore the field, and the app runs as before.
 - The [project check](../scripts/check-project.py) checks the field in `gizlet.toml`, and the `manifest.json` of the packages in `dist/` against it.
 

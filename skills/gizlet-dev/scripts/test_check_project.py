@@ -1668,9 +1668,71 @@ class CheckProjectInputTests(unittest.TestCase):
         warned, out = self.check('[package]\nname = "demo"\n\n[dependencies.rayui]\ngit = "https://github.com/gizlet/rayui"\nbranch = "main"\n')
         self.assertEqual(warned, [], out)
 
+    def check_all_input_warnings(self, filename, content):
+        with tempfile.TemporaryDirectory() as tmp:
+            init_project(tmp, LAUNCHER_TOML.format(permissions=json.dumps(["apps.read", "apps.launch"])))
+            (Path(tmp) / filename).write_text(content, encoding="utf-8")
+            subprocess.run(["git", "-C", tmp, "add", filename], check=True)
+            _, _, warnings, out = run_check(tmp)
+            return [w for w in warnings if w.startswith("warn   input")], out
+
     def test_an_app_without_device_input_is_warned(self):
         warned, out = self.check('[package]\nname = "demo"\n\n[dependencies]\nraylib-sys = "5"\n')
         self.assertEqual(len(warned), 1, out)
+
+    def test_outdated_rust_input_pins_are_warned_and_current_pins_pass(self):
+        for stale, expected in (
+            ('gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.0.0" }', "v2.4.0"),
+            ('gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.3.0" }', "v2.4.0"),
+            ('rayui = { git = "https://github.com/gizlet/rayui", tag = "v0.11.2" }', "v0.13.0"),
+            ('game-kit-host = { git = "https://github.com/gizlet/game-kit", tag = "v0.3.2", features = ["input"] }', "v0.4.0"),
+            ('game-kit = { git = "https://github.com/gizlet/game-kit", tag = "v0.3.1" }', "v0.4.0"),
+        ):
+            warnings, out = self.check_all_input_warnings("Cargo.toml", f'[package]\nname = "demo"\n\n[dependencies]\n{stale}\n')
+            self.assertEqual(len(warnings), 1, out)
+            self.assertIn(expected, warnings[0], out)
+
+        ws_warnings, out = self.check_all_input_warnings(
+            "Cargo.toml",
+            '[workspace]\nmembers = []\n[workspace.dependencies]\ngizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.2.0" }\n',
+        )
+        self.assertEqual(len(ws_warnings), 1, out)
+        self.assertIn("v2.4.0", ws_warnings[0], out)
+
+        for current in (
+            'gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v2.4.0", features = ["raylib"] }',
+            'rayui = { git = "https://github.com/gizlet/rayui", tag = "v0.13.0" }',
+            'game-kit-host = { git = "https://github.com/gizlet/game-kit", tag = "v0.4.0", features = ["input"] }',
+            'rayui = { git = "https://github.com/gizlet/rayui", rev = "0a83c5f" }',
+        ):
+            warnings, out = self.check_all_input_warnings("Cargo.toml", f'[package]\nname = "demo"\n\n[dependencies]\n{current}\n')
+            self.assertEqual(warnings, [], out)
+
+    def test_flutter_input_pins_checked_in_pubspec(self):
+        stale_pubspec = (
+            "name: demo\n"
+            "dependencies:\n"
+            "  flutter_gizlet: ^0.4.1\n"
+            "  gizlet_device_input:\n"
+            "    git:\n"
+            "      url: https://github.com/gizlet/device-input\n"
+            "      ref: v2.3.0\n"
+            "      path: dart\n"
+        )
+        warnings, out = self.check_all_input_warnings("pubspec.yaml", stale_pubspec)
+        self.assertEqual(len(warnings), 2, out)
+        self.assertTrue(any("flutter_gizlet" in w and "0.4.2" in w for w in warnings), out)
+        self.assertTrue(any("gizlet_device_input" in w and "v2.4.0" in w for w in warnings), out)
+
+        current_pubspec = (
+            "name: demo\n"
+            "dependencies:\n"
+            "  flutter_gizlet: ^0.4.2\n"
+            "  gizlet_device_input:\n"
+            "    git: { url: https://github.com/gizlet/device-input, ref: v2.4.0, path: dart }\n"
+        )
+        warnings, out = self.check_all_input_warnings("pubspec.yaml", current_pubspec)
+        self.assertEqual(warnings, [], out)
 
 
 def run_test_detect_cli(project_dir, scan_path, *extra_args):

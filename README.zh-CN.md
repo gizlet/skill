@@ -39,7 +39,7 @@ gh skill install gizlet/skill --all --agent codex --scope user
 | 移植现有游戏或迁移 PortMaster 包 | [移植指南](skills/gizlet-dev/references/porting.md) |
 | 打包 Gizlet OS、网页及可选的 Mac / Windows 包，用资源槽放 `.gzla` 资源包、可选 DLC 和本地游戏数据 | [平台打包指南](skills/gizlet-dev/references/desktop-packages.md) |
 | 发布网页端试玩（gizlet.io 播放器、GitHub Pages）及可选的 Mac / Windows 独立安装包 | [跨平台发布指南](skills/gizlet-dev/references/distribution.md) |
-| 在 Windows 和 macOS 上读取键盘和手柄，并遵循 Launcher 的按键设置 | [桌面输入指南](skills/gizlet-dev/references/desktop-input.md) |
+| 在 Gizlet OS（`xpad`、`GIZLET_SWAP_AB`）、桌面端和网页端通过 `gizlet/device-input` 读取键盘和手柄 | [输入指南](skills/gizlet-dev/references/desktop-input.md) |
 | 在 Gizlet OS 上回到主页后，让音乐、电台继续播放 | [后台播放指南](skills/gizlet-dev/references/background-audio.md) |
 | 做自定义主屏启动器、掌机商店安装器，或让应用向 Gizlet OS 申请应用列表、状态、文件、存档、资源扫描或商店安装等权限 | [自定义启动器指南](skills/gizlet-dev/references/custom-launchers.md)与[启动器样板](skills/gizlet-dev/assets/launcher-sample/) |
 | 定位卡顿，优化掉帧或响应慢的操作 | [性能优化指南](skills/gizlet-dev/references/performance.md) |
